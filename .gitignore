@@ -1,0 +1,9 @@
+node_modules/
+*.log
+*-debug.json
+dom-debug.json
+balance-debug.json
+fx-debug.json
+rect-debug.json
+.DS_Store
+Thumbs.db

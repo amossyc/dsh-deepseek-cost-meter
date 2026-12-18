@@ -1,0 +1,53 @@
+{
+  "name": "@local/dsh-deepseek-cost-meter",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DSH reply-footer meter: peak/off-peak window, estimated CNY cost, daily-refreshed SGD conversion, 12-hour time, and current DeepSeek balance.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/amossyc/dsh-deepseek-cost-meter.git"
+  },
+  "homepage": "https://github.com/amossyc/dsh-deepseek-cost-meter#readme",
+  "bugs": {
+    "url": "https://github.com/amossyc/dsh-deepseek-cost-meter/issues"
+  },
+  "icon": "./icon.svg",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./docs/DETAIL.md": "./docs/DETAIL.md"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "tests"
+  ],
+  "scripts": {
+    "test": "node tests/cost.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-chat"
+      ]
+    }
+  }
+}

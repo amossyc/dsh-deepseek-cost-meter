@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import vm from 'node:vm'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+let loaded
+const context = {
+  window: { __ModuleLoader__: { load(def) { loaded = def } } },
+  Intl,
+  Date,
+  Number,
+  Array,
+  Set,
+}
+vm.runInNewContext(fs.readFileSync(path.join(here, '..', 'client.js'), 'utf8'), context)
+assert.equal(loaded.id, '@local/dsh-deepseek-cost-meter')
+const reactStub = {
+  createElement: (...args) => ({ type: args[0], props: args[1], children: args.slice(2) }),
+  useSyncExternalStore: (_subscribe, get) => get(),
+  useEffect: () => {},
+}
+const plugin = loaded.factory((name) => {
+  assert.equal(name, 'react')
+  return reactStub
+})
+const {
+  isPeak, estimate, formatAmount, formatClock12, CostMeter, DEFAULT_RATES,
+  parseFrankfurter, ratesSnapshot, subscribeRates, publishRates, makeRates,
+  balanceLabel, formatWalletBalance, balanceSnapshot, publishBalance, subscribeBalance,
+} = plugin.__test
+const peak = (s) => isPeak(new Date(s))
+assert.equal(peak('2026-12-18T01:00:00Z'), true, 'Friday first peak start')
+assert.equal(peak('2026-12-18T03:59:00Z'), true)
+assert.equal(peak('2026-12-18T04:00:00Z'), false, 'lunch gap')
+assert.equal(peak('2026-12-18T06:00:00Z'), true)
+assert.equal(peak('2026-12-18T09:59:00Z'), true)
+assert.equal(peak('2026-12-18T10:00:00Z'), false)
+assert.equal(peak('2026-12-18T15:04:00Z'), false, 'Friday 23:04 SGT is off-peak')
+assert.equal(peak('2026-12-19T01:00:00Z'), false, 'Saturday is off-peak')
+assert.equal(peak('2026-12-21T01:00:00Z'), true, 'Monday peak start')
+const usage = {
+  uncachedInputTokens: 14839,
+  cacheReadTokens: 5841792,
+  cacheWriteTokens: 0,
+  outputTokens: 6899,
+  totalTokens: 5863530,
+  routes: [{ provider: 'deepseek-account', model: 'deepseek-flash' }],
+}
+const r = estimate(usage, Date.parse('2026-12-18T15:04:00Z'))
+assert.equal(r.window, 'off-peak')
+assert.ok(Math.abs(r.cny - 0.15927084) < 1e-12)
+assert.ok(Math.abs(r.sgd - 0.15927084 * (1.3017 / 6.7051)) < 1e-12)
+assert.equal(r.displayCny, '¥0.1593')
+assert.equal(r.displaySgd, 'S$0.0309')
+const peakR = estimate(usage, Date.parse('2026-12-18T02:00:00Z'))
+assert.equal(peakR.window, 'peak')
+assert.ok(Math.abs(peakR.cny - r.cny * 2) < 1e-12)
+assert.equal(formatAmount('S$', 0.004), 'S$0.004')
+assert.equal(formatAmount('¥', 1.5), '¥1.5')
+assert.equal(formatAmount('¥', 1), '¥1')
+assert.equal(formatAmount('S$', 12.34567), 'S$12.3457')
+assert.equal(estimate({ ...usage, routes: undefined }, Date.now()), null)
+assert.equal(estimate({ ...usage, routes: [{ provider: 'x', model: 'unknown' }] }, Date.now()), null)
+const day = new Date(2026, 11, 18, 12, 0, 0).getTime()
+assert.equal(formatClock12(new Date(2026, 11, 18, 23, 4).getTime(), day), '11:04 PM')
+assert.equal(formatClock12(new Date(2026, 11, 18, 0, 7).getTime(), day), '12:07 AM')
+assert.equal(formatClock12(new Date(2026, 11, 18, 12, 5).getTime(), day), '12:05 PM')
+const when = Date.parse('2026-12-18T15:04:00Z')
+const snapshot = { nodes: { values: () => [{ kind: 'turn-tail', data: { tokenUsage: usage, closing: { time: when, finalNode: { messageId: 'm1' } } } }] } }
+const tree = CostMeter({ messageId: 'm1', useChat: (selector) => selector(snapshot), t: (key) => (key === 'offPeak' ? 'Off-peak' : 'Peak') })
+assert.equal(tree.props['data-window'], 'off-peak')
+assert.equal(tree.children.map((c) => c.children.join('')).join(''), 'Off-peak·¥0.1593 ≈ S$0.0309·11:04 PM')
+
+const live = parseFrankfurter({ base: 'USD', date: '2026-12-18', rates: { CNY: 6.8, SGD: 1.34 } })
+assert.equal(live.usdCny, 6.8)
+assert.equal(live.usdSgd, 1.34)
+assert.equal(live.source, 'Frankfurter (ECB)')
+assert.ok(live.fetchedAt > 0)
+assert.equal(parseFrankfurter({ base: 'USD', rates: { CNY: 0, SGD: 1.34 } }), null)
+assert.equal(parseFrankfurter({ base: 'EUR', rates: { CNY: 7.2, SGD: 1.5 } }), null)
+assert.equal(makeRates({ usdCny: NaN, usdSgd: 1.34 }), null)
+const liveResult = estimate(usage, when, live)
+assert.ok(Math.abs(liveResult.sgd - liveResult.cny * (1.34 / 6.8)) < 1e-12)
+let notified = 0
+const unsubscribe = subscribeRates(() => { notified += 1 })
+publishRates(live)
+assert.equal(notified, 1)
+assert.equal(ratesSnapshot().usdCny, 6.8)
+publishRates(DEFAULT_RATES)
+unsubscribe()
+assert.equal(ratesSnapshot().usdCny, 6.7051)
+assert.equal(formatWalletBalance({ currency: 'CNY', balance: '12.349' }), '¥12.34')
+assert.equal(formatWalletBalance({ currency: 'CNY', balance: '0E-16' }), '¥0.00')
+assert.equal(formatWalletBalance({ currency: 'CNY', balance: '0.005' }), '<¥0.01')
+assert.equal(formatWalletBalance({ currency: 'USD', balance: '1234.569' }), '$1,234.56')
+assert.equal(balanceLabel([{ currency: 'CNY', balance: '10.50' }], []), 'Balance ¥10.50')
+assert.equal(balanceLabel([{ currency: 'CNY', balance: '10.50' }], [{ currency: 'CNY', balance: '0' }]), 'Balance ¥10.50')
+assert.equal(balanceLabel([{ currency: 'CNY', balance: '10.50' }], [{ currency: 'CNY', balance: '2.5' }]), 'Balance ¥10.50 + bonus ¥2.50')
+assert.equal(balanceLabel([{ currency: 'USD', balance: '0E-16' }, { currency: 'CNY', balance: '23.8834832500000000' }], [{ currency: 'USD', balance: '0' }]), 'Balance ¥23.88')
+assert.equal(balanceLabel([], []), null)
+let balanceNotified = 0
+const unsubscribeBalance = subscribeBalance(() => { balanceNotified += 1 })
+publishBalance({ status: 'ready', wallets: [{ currency: 'CNY', balance: '10.50' }], bonusWallets: [], fetchedAt: Date.now(), error: null })
+assert.equal(balanceNotified, 1)
+assert.equal(balanceSnapshot().status, 'ready')
+unsubscribeBalance()
+console.log('DeepSeek cost meter: pricing/window/12h tests passed; turn-25 example', r.displayCny, r.displaySgd, r.window)
