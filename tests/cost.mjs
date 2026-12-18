@@ -29,6 +29,7 @@ const {
   isPeak, estimate, formatAmount, formatClock12, CostMeter, DEFAULT_RATES,
   parseFrankfurter, ratesSnapshot, subscribeRates, publishRates, makeRates,
   balanceLabel, formatWalletBalance, balanceSnapshot, publishBalance, subscribeBalance,
+  CN_PUBLIC_HOLIDAYS,
 } = plugin.__test
 const peak = (s) => isPeak(new Date(s))
 assert.equal(peak('2026-12-18T01:00:00Z'), true, 'Friday first peak start')
@@ -40,6 +41,22 @@ assert.equal(peak('2026-12-18T10:00:00Z'), false)
 assert.equal(peak('2026-12-18T15:04:00Z'), false, 'Friday 23:04 SGT is off-peak')
 assert.equal(peak('2026-12-19T01:00:00Z'), false, 'Saturday is off-peak')
 assert.equal(peak('2026-12-21T01:00:00Z'), true, 'Monday peak start')
+// State Council rest dates: all 33 dates for 2026 and 29 for 2027 are off-peak
+// at a time that would otherwise be inside a weekday peak window.
+assert.equal(CN_PUBLIC_HOLIDAYS.size, 62)
+for (const holiday of CN_PUBLIC_HOLIDAYS) {
+  assert.equal(peak(holiday + 'T02:00:00Z'), false, holiday + ' is a public-holiday rest date')
+}
+assert.equal(peak('2026-02-24T02:00:00Z'), true, 'Tuesday after Spring Festival is peak')
+assert.equal(peak('2026-09-24T02:00:00Z'), true, 'Thursday before Mid-Autumn is peak')
+assert.equal(peak('2026-10-08T02:00:00Z'), true, 'Thursday after National Day is peak')
+assert.equal(peak('2027-02-15T02:00:00Z'), true, 'Monday after Spring Festival is peak')
+assert.equal(peak('2027-05-06T02:00:00Z'), true, 'Thursday after Labour Day is peak')
+assert.equal(peak('2027-10-08T02:00:00Z'), true, 'Friday after National Day is peak')
+// DeepSeek: make-up working weekends remain off-peak as weekends.
+for (const workWeekend of ['2026-01-04', '2026-02-14', '2026-05-09', '2026-09-20', '2026-10-10', '2027-02-14', '2027-05-08', '2027-10-09']) {
+  assert.equal(peak(workWeekend + 'T02:00:00Z'), false, workWeekend + ' is a weekend even when 调休 makes it a working day')
+}
 const usage = {
   uncachedInputTokens: 14839,
   cacheReadTokens: 5841792,
@@ -57,6 +74,9 @@ assert.equal(r.displaySgd, 'S$0.0309')
 const peakR = estimate(usage, Date.parse('2026-12-18T02:00:00Z'))
 assert.equal(peakR.window, 'peak')
 assert.ok(Math.abs(peakR.cny - r.cny * 2) < 1e-12)
+const holidayR = estimate(usage, Date.parse('2026-10-01T02:00:00Z'))
+assert.equal(holidayR.window, 'off-peak', 'National Day uses the off-peak price')
+assert.ok(Math.abs(holidayR.cny - r.cny) < 1e-12)
 assert.equal(formatAmount('S$', 0.004), 'S$0.004')
 assert.equal(formatAmount('¥', 1.5), '¥1.5')
 assert.equal(formatAmount('¥', 1), '¥1')

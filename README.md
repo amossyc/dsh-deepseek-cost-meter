@@ -42,8 +42,8 @@ There is no build step and no package to install. The bundle is `@local/dsh-deep
 - Input and output are priced per million tokens. DSH's disjoint cache-read, uncached-input, cache-write and output buckets are used. Cache writes are treated as input at the cache-miss price, as DeepSeek has no separate published cache-write rate.
 - FX comes from [Frankfurter](https://frankfurter.dev/) (ECB reference rates): USD/CNY and USD/SGD give the CNY→SGD cross-rate.
 - FX refreshes on every DSH Web client start/reopen and every 24 hours while open. The last good rates are cached in browser `localStorage`; an offline failure keeps those, or the bundled 17 Dec 2026 snapshot on first run.
-- The CNY token price table and holiday exceptions are **manual constants**, not scraped. FX updates automatically; DeepSeek prices do not.
-- Peak hours are the official Mon–Fri 01:00–04:00 and 06:00–10:00 UTC (09:00–12:00 and 14:00–18:00 Singapore time), with the same completion-time approximation described below.
+- The CNY token price table and annual holiday calendar are **manual constants**, not scraped. FX updates automatically; DeepSeek prices and holiday dates do not. The holiday list currently covers 2026–2027.
+- Peak is the official Mon–Fri 01:00–04:00 and 06:00–10:00 UTC (09:00–12:00 and 14:00–18:00 Singapore time), **excluding Chinese public holidays**. All-day holiday exceptions for the official 2026 and 2027 State Council schedules are included; adjusted working weekends remain off-peak as weekends.
 
 See [`docs/DETAIL.md`](docs/DETAIL.md) for formulas and the full list of limitations. This is an estimate at public list prices, **not an invoice**.
 
@@ -63,7 +63,7 @@ node --check client.js
 node tests/cost.mjs
 ```
 
-The tests cover price-window boundaries (including UTC→Singapore time), CNY and SGD arithmetic, formatting, the 12-hour clock, FX response parsing, rate-store notifications and balance formatting. No dependencies are needed for development.
+The tests cover price-window boundaries (including UTC→Singapore time and all official 2026–2027 holiday rest dates), CNY and SGD arithmetic, formatting, the 12-hour clock, FX response parsing, rate-store notifications and balance formatting. No dependencies are needed for development.
 
 ## License
 

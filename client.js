@@ -4,7 +4,8 @@
  * FX is refreshed from Frankfurter (ECB reference rates) when the client starts
  * and once every 24 h after that. The last good result is cached in localStorage;
  * the bundled snapshot (17 Dec 2026: USD/CNY 6.7051, USD/SGD 1.3017) is the
- * offline first-run fallback. DeepSeek's CNY token prices are manually maintained. */
+ * offline first-run fallback. DeepSeek's CNY token prices and the State Council
+ * holiday calendar (2026–2027) are manually maintained. */
 window.__ModuleLoader__.load({
   id: "@local/dsh-deepseek-cost-meter",
   factory(require) {
@@ -40,10 +41,35 @@ window.__ModuleLoader__.load({
       "deepseek-v4-pro": PRO,
       "deepseek-v4-pro-0813": PRO,
     };
-    // Verified Chinese public holidays (YYYY-MM-DD, Asia/Shanghai calendar).
-    // Left empty for the first version: DSH's own timestamps are the only data
-    // used here, and the official calendar must be maintained separately.
-    const CN_PUBLIC_HOLIDAYS = new Set([]);
+    // Official Chinese mainland holiday rest dates (YYYY-MM-DD), as published
+    // by the State Council for 2026 and 2027. DeepSeek's pricing footnote says
+    // "Chinese public holidays" are off-peak all day; it does not publish its
+    // own date list. Weekends stay off-peak even when 调休 makes them working
+    // days, so those dates need no special handling beyond the weekend check.
+    // Sources: gov.cn/zhengce/content/202511/content_7047090.htm (2026)
+    //          gov.cn/zhengce/content/202611/content_7085101.htm (2027)
+    const CN_PUBLIC_HOLIDAYS = new Set([
+      // 2026 — New Year, Spring Festival, Qingming, Labour Day, Dragon Boat,
+      // Mid-Autumn and National Day rest dates.
+      "2026-01-01", "2026-01-02", "2026-01-03",
+      "2026-02-15", "2026-02-16", "2026-02-17", "2026-02-18", "2026-02-19",
+      "2026-02-20", "2026-02-21", "2026-02-22", "2026-02-23",
+      "2026-04-04", "2026-04-05", "2026-04-06",
+      "2026-05-01", "2026-05-02", "2026-05-03", "2026-05-04", "2026-05-05",
+      "2026-06-19", "2026-06-20", "2026-06-21",
+      "2026-09-25", "2026-09-26", "2026-09-27",
+      "2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05",
+      "2026-10-06", "2026-10-07",
+      // 2027 — same seven holiday periods.
+      "2027-01-01", "2027-01-02", "2027-01-03",
+      "2027-02-05", "2027-02-06", "2027-02-07", "2027-02-08", "2027-02-09",
+      "2027-02-10", "2027-02-11", "2027-02-12", "2027-02-13",
+      "2027-04-03", "2027-04-04", "2027-04-05",
+      "2027-05-01", "2027-05-02", "2027-05-03", "2027-05-04", "2027-05-05",
+      "2027-06-09", "2027-09-15",
+      "2027-10-01", "2027-10-02", "2027-10-03", "2027-10-04", "2027-10-05",
+      "2027-10-06", "2027-10-07",
+    ]);
     const DICT = {
       en: { offPeak: "Off-peak", peak: "Peak" },
       zh: { offPeak: "低谷时段", peak: "高峰时段" },
@@ -74,9 +100,12 @@ window.__ModuleLoader__.load({
     }
 
     function isPeak(date) {
+      // Holidays are whole Beijing calendar days. The peak windows (01:00–10:00
+      // UTC) fall on the same calendar date in Beijing, so the UTC weekday below
+      // is also the Beijing billing weekday for every peak-window timestamp.
+      if (CN_PUBLIC_HOLIDAYS.has(shanghaiDate(date))) return false;
       const utcDay = date.getUTCDay();
       if (utcDay === 0 || utcDay === 6) return false; // all weekend is off-peak
-      if (CN_PUBLIC_HOLIDAYS.has(shanghaiDate(date))) return false;
       const minutes = date.getUTCHours() * 60 + date.getUTCMinutes();
       // Official peak: 01:00–04:00 and 06:00–10:00 UTC, weekdays.
       return (minutes >= 60 && minutes < 240) || (minutes >= 360 && minutes < 600);
@@ -264,7 +293,8 @@ window.__ModuleLoader__.load({
         result.fx.fetchedAt > 0
           ? "FX fetched: " + new Date(result.fx.fetchedAt).toLocaleString("en-SG", { timeZone: "Asia/Singapore", hour12: true }) + " SGT."
           : "FX fetched: bundled fallback snapshot.",
-        "Not an invoice. Chinese public-holiday exceptions are not applied in this first version.",
+        "Chinese public-holiday rest dates for 2026–2027 (State Council schedules) are off-peak in full.",
+        "Not an invoice. The price table and annual holiday calendar are maintained manually.",
       ].join("\n");
     }
 
@@ -382,6 +412,7 @@ window.__ModuleLoader__.load({
         isPeak, estimate, formatAmount, formatClock12, priceTable, details, CostMeter, MODELS,
         DEFAULT_RATES, parseFrankfurter, ratesSnapshot, subscribeRates, publishRates, makeRates,
         balanceSnapshot, subscribeBalance, publishBalance, balanceLabel, formatWalletBalance,
+        CN_PUBLIC_HOLIDAYS,
       },
     };
   },
