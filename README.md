@@ -8,9 +8,9 @@ A local plugin for the [DeepSeek Harness](https://deepseek-harness.github.io/dee
 
 **After — current layout, shown with SGD selected (USD is the default)**
 
-![DSH reply footer with time and Off-peak in green, native account balance, and the official CNY estimate beside the selected SGD conversion](docs/assets/after-cost-meter-current.png)
+![DSH reply footer with time and Off-peak in green, native account balance, and the official CNY estimate beside the selected SGD conversion](docs/assets/after-cost-meter-hd.png)
 
-Both screenshots are footer-only crops from a real local DSH session. The after image deliberately shows the persisted SGD selection: CNY is always shown first, with the selected display currency beside it.
+Both screenshots are footer-only crops from a real local DSH session and are both exactly 777 px wide. The after image is a native-pixel PNG crop; it deliberately shows the persisted SGD selection with official CNY first and the selected display currency beside it.
 
 ## What it shows
 
