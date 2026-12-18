@@ -5,7 +5,8 @@
  * and once every 24 h after that. The last good result is cached in localStorage;
  * the bundled snapshot (17 Dec 2026: USD/CNY 6.7051, USD/SGD 1.3017) is the
  * offline first-run fallback. DeepSeek's CNY token prices and the State Council
- * holiday calendar (2026–2027) are manually maintained. */
+ * holiday calendar (2026–2027) are manually maintained. For new turns, the
+ * actual CNY wallet decrease is reconciled against the displayed-window estimate. */
 window.__ModuleLoader__.load({
   id: "@local/dsh-deepseek-cost-meter",
   factory(require) {
@@ -26,6 +27,17 @@ window.__ModuleLoader__.load({
     let balanceState = { status: "idle", wallets: [], bonusWallets: [], fetchedAt: 0, error: null };
     const balanceListeners = new Set();
     let balanceRefresher = null;
+    const CHECK_STORAGE_KEY = "dsh-deepseek-cost-meter.debits.v1";
+    const CHECK_POLL_MS = 1_200;
+    const CHECK_SETTLE_MS = 3_600;
+    const CHECK_TIMEOUT_MS = 20_000;
+    const CHECK_TOLERANCE_CNY = 0.000001;
+    const BASELINE_MAX_AGE_MS = 5 * 60_000;
+    let turnChecks = loadStoredTurnChecks();
+    let turnCheckRevision = 0;
+    const turnCheckListeners = new Set();
+    const activeTurnChecks = new Map();
+    let settleBalanceForTurn = null;
     const FLASH = {
       offPeak: { cacheHit: 0.02, cacheMiss: 1, output: 4 },
       peak: { cacheHit: 0.04, cacheMiss: 2, output: 8 },
@@ -82,6 +94,9 @@ window.__ModuleLoader__.load({
       ".dsh-cost-meter[data-window='peak'] .dsh-cost-meter__window{color:var(--dsw-alias-state-warn-primary)}",
       ".dsh-cost-meter__cost{color:var(--dsw-static-blue-400)}",
       ".dsh-cost-meter__balance{font-weight:400}",
+      ".dsh-cost-meter__check{font-weight:600}",
+      ".dsh-cost-meter__check[data-check-status='match']{color:var(--dsw-alias-state-success-primary)}",
+      ".dsh-cost-meter__check[data-check-status='mismatch'],.dsh-cost-meter__check[data-check-status='mixed']{color:var(--dsw-alias-state-warn-primary)}",
       "[data-turn-tail] span:has(> span > button[aria-haspopup='dialog']){display:contents}",
       "[data-turn-tail] span:has(> span > button[aria-haspopup='dialog']) > span:first-child{margin-left:8px}",
       "[data-turn-tail]:has(.dsh-cost-meter) span:has(> span > button[aria-haspopup='dialog']) > span:last-child{display:none}",
@@ -228,6 +243,314 @@ window.__ModuleLoader__.load({
       return text;
     }
 
+    function cnyWalletTotal(wallets) {
+      let total = 0;
+      for (const wallet of wallets || []) {
+        if (!wallet || wallet.currency !== "CNY") continue;
+        const amount = Number(wallet.balance);
+        if (!Number.isFinite(amount)) return null;
+        total += amount;
+      }
+      return total;
+    }
+
+    function walletTotals(state) {
+      if (!state) return null;
+      const all = [...(state.wallets || []), ...(state.bonusWallets || [])];
+      if (!all.some((wallet) => wallet && wallet.currency === "CNY")) return null;
+      const normalCny = cnyWalletTotal(state.wallets);
+      const bonusCny = cnyWalletTotal(state.bonusWallets);
+      if (normalCny === null || bonusCny === null) return null;
+      return { normalCny, bonusCny, totalCny: normalCny + bonusCny };
+    }
+
+    function loadStoredTurnChecks() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(CHECK_STORAGE_KEY) || "[]");
+        if (!Array.isArray(raw)) return new Map();
+        const allowed = new Set(["match", "mismatch", "mixed", "unavailable"]);
+        return new Map(raw.filter((record) => record && typeof record.messageId === "string" && allowed.has(record.status))
+          .map((record) => [record.messageId, record]));
+      } catch (error) {
+        return new Map();
+      }
+    }
+
+    function saveTurnChecks() {
+      try {
+        const finalChecks = [...turnChecks.values()].filter((record) => record.status !== "checking")
+          .sort((a, b) => (a.closedAt || 0) - (b.closedAt || 0)).slice(-100);
+        localStorage.setItem(CHECK_STORAGE_KEY, JSON.stringify(finalChecks));
+      } catch (error) {
+        // Persistence is optional; in-memory checks still render.
+      }
+    }
+
+    function turnChecksSnapshot() {
+      return turnCheckRevision;
+    }
+
+    function subscribeTurnChecks(listener) {
+      turnCheckListeners.add(listener);
+      return () => turnCheckListeners.delete(listener);
+    }
+
+    function getTurnCheck(messageId) {
+      return turnChecks.get(messageId);
+    }
+
+    function publishTurnCheck(record) {
+      turnChecks.set(record.messageId, record);
+      turnCheckRevision += 1;
+      if (record.status !== "checking") saveTurnChecks();
+      for (const listener of [...turnCheckListeners]) listener();
+    }
+
+    function roundCny(value) {
+      return Math.round((value + Number.EPSILON) * 1e8) / 1e8;
+    }
+
+    function formatExactCny(value) {
+      if (!Number.isFinite(value)) return "—";
+      const sign = value < 0 ? "-" : "";
+      const amount = Math.abs(value).toFixed(8).replace(/0+$/, "").replace(/\.$/, "");
+      return sign + "¥" + amount;
+    }
+
+    function formatSignedCny(value) {
+      if (!Number.isFinite(value)) return "—";
+      return (value > 0 ? "+" : value < 0 ? "-" : "") + formatExactCny(Math.abs(value));
+    }
+
+    function assessBalanceDelta(expectedCny, baseline, after, options = {}) {
+      if (!baseline || !after || !Number.isFinite(expectedCny) || !Number.isFinite(baseline.totalCny) || !Number.isFinite(after.totalCny)) {
+        return { status: "unavailable", reason: "missing-data", actualCny: null, differenceCny: null };
+      }
+      const actualCny = roundCny(baseline.totalCny - after.totalCny);
+      const differenceCny = roundCny(actualCny - expectedCny);
+      const common = { actualCny, differenceCny, toleranceCny: CHECK_TOLERANCE_CNY };
+      if (options.concurrent) return { ...common, status: "unavailable", reason: "concurrent-activity" };
+      if (actualCny < 0) return { ...common, status: "unavailable", reason: "balance-increased" };
+      if (options.mixed) return { ...common, status: "mixed", reason: "window-changed" };
+      if (Math.abs(differenceCny) <= CHECK_TOLERANCE_CNY) return { ...common, status: "match", reason: null };
+      return { ...common, status: "mismatch", reason: "amount-differs" };
+    }
+
+    function windowReason(when) {
+      const date = new Date(when);
+      const localDate = shanghaiDate(date);
+      if (CN_PUBLIC_HOLIDAYS.has(localDate)) {
+        return "Off-peak — " + localDate + " is an official Chinese public-holiday rest date in Asia/Shanghai.";
+      }
+      const day = date.getUTCDay();
+      const dayName = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(date);
+      if (day === 0 || day === 6) return "Off-peak — " + dayName + " is a weekend; weekends are off-peak all day.";
+      const minutes = date.getUTCHours() * 60 + date.getUTCMinutes();
+      const utc = pad2(date.getUTCHours()) + ":" + pad2(date.getUTCMinutes()) + " UTC";
+      if ((minutes >= 60 && minutes < 240) || (minutes >= 360 && minutes < 600)) {
+        return "Peak — " + utc + " is inside a weekday peak window (" + dayName + ").";
+      }
+      return "Off-peak — " + utc + " is outside the weekday peak windows (" + dayName + ").";
+    }
+
+    function windowChangesDuringTurn(turnLocation, closingWhen, startedAt) {
+      const start = Number(startedAt);
+      const end = Math.max(Number(closingWhen), Number(turnLocation && turnLocation.end && turnLocation.end.time) || 0);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end - start > 7 * 24 * 60 * 60 * 1000) return true;
+      const first = isPeak(new Date(start));
+      for (let time = Math.ceil(start / 60_000) * 60_000; time <= end; time += 60_000) {
+        if (isPeak(new Date(time)) !== first) return true;
+      }
+      return isPeak(new Date(end)) !== first;
+    }
+
+    function turnTrackerKey(sessionId, turn) {
+      return String(sessionId || "") + ":" + String(turn);
+    }
+
+    function beginTrackedTurn(sessionId, turnLocation) {
+      if (!sessionId || !turnLocation) return;
+      const turn = Number(turnLocation.turn);
+      if (!Number.isFinite(turn)) return;
+      const key = turnTrackerKey(sessionId, turn);
+      if (activeTurnChecks.has(key)) return;
+      const now = Date.now();
+      const others = [...activeTurnChecks.values()].filter((entry) => !entry.finalized && now - entry.startedAt < 2 * 60 * 60_000);
+      const concurrent = others.length > 0;
+      for (const other of others) {
+        other.concurrent = true;
+      }
+      const startedAt = Number(turnLocation.start && turnLocation.start.time);
+      const totals = walletTotals(balanceState);
+      let baseline = null;
+      let baselineError = null;
+      if (!Number.isFinite(startedAt)) baselineError = "missing-start-time";
+      else if (!totals || balanceState.fetchedAt <= 0) baselineError = "no-before-balance";
+      else if (balanceState.fetchedAt > startedAt) baselineError = "baseline-after-start";
+      else if (startedAt - balanceState.fetchedAt > BASELINE_MAX_AGE_MS) baselineError = "baseline-too-old";
+      else baseline = { ...totals, fetchedAt: balanceState.fetchedAt };
+      activeTurnChecks.set(key, {
+        key, sessionId: String(sessionId), turn, startedAt, closedAt: 0, phase: "tracking",
+        baseline, baselineError, concurrent, finalized: false, record: null,
+      });
+    }
+
+    function finalizeTurnCheck(tracker, patch) {
+      if (tracker.finalized) return;
+      tracker.finalized = true;
+      tracker.phase = "done";
+      const record = { ...tracker.record, ...patch };
+      tracker.record = record;
+      activeTurnChecks.delete(tracker.key);
+      publishTurnCheck(record);
+    }
+
+    async function verifyTurnBalance(tracker, result, mixed, readBalance, isCancelled, timing = {}) {
+      const pollMs = timing.pollMs || CHECK_POLL_MS;
+      const settleMs = timing.settleMs || CHECK_SETTLE_MS;
+      const timeoutMs = timing.timeoutMs || CHECK_TIMEOUT_MS;
+      const deadline = Date.now() + timeoutMs;
+      const hasBaseline = Boolean(tracker.baseline);
+      let lastTotal = null;
+      let stableSince = null;
+      let lastAfter = null;
+      while (!isCancelled() && !tracker.finalized) {
+        if (tracker.concurrent) {
+          finalizeTurnCheck(tracker, {
+            status: "unavailable", reason: "concurrent-activity", actualCny: null, differenceCny: null,
+          });
+          return;
+        }
+        const snapshot = await readBalance(tracker.closedAt);
+        if (isCancelled() || tracker.finalized) return;
+        if (tracker.concurrent) continue;
+        const now = Date.now();
+        const after = snapshot && snapshot.status === "ready" ? walletTotals(snapshot) : null;
+        if (after) {
+          const same = lastTotal !== null && Math.abs(after.totalCny - lastTotal) < 1e-9;
+          if (!same) stableSince = now;
+          else if (stableSince === null) stableSince = now;
+          lastTotal = after.totalCny;
+          lastAfter = { ...after, fetchedAt: snapshot.fetchedAt };
+          const observedDebit = hasBaseline ? tracker.baseline.totalCny - after.totalCny : null;
+          if (hasBaseline && observedDebit > 0 && now - stableSince >= settleMs) {
+            const assessment = assessBalanceDelta(result.cny, tracker.baseline, lastAfter, { mixed, concurrent: tracker.concurrent });
+            finalizeTurnCheck(tracker, {
+              ...assessment, after: lastAfter, afterAt: lastAfter.fetchedAt,
+            });
+            return;
+          }
+          if (!hasBaseline && now - stableSince >= settleMs) {
+            finalizeTurnCheck(tracker, {
+              status: "unavailable", reason: tracker.baselineError || "no-before-balance",
+              after: lastAfter, afterAt: lastAfter.fetchedAt,
+            });
+            return;
+          }
+        } else {
+          lastTotal = null;
+          stableSince = null;
+        }
+        if (now >= deadline) break;
+        await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, Math.max(1, deadline - Date.now()))));
+      }
+      if (isCancelled() || tracker.finalized || tracker.concurrent) return;
+      if (!hasBaseline) {
+        finalizeTurnCheck(tracker, {
+          status: "unavailable", reason: tracker.baselineError || "no-before-balance",
+          after: lastAfter, afterAt: lastAfter ? lastAfter.fetchedAt : null,
+        });
+        return;
+      }
+      const observedDebit = lastAfter ? tracker.baseline.totalCny - lastAfter.totalCny : null;
+      finalizeTurnCheck(tracker, {
+        status: "unavailable",
+        reason: observedDebit > 0 ? "balance-not-settled" : "no-debit-observed",
+        actualCny: observedDebit > 0 ? roundCny(observedDebit) : null,
+        differenceCny: observedDebit > 0 ? roundCny(observedDebit - result.cny) : null,
+        after: lastAfter, afterAt: lastAfter ? lastAfter.fetchedAt : null,
+      });
+    }
+
+    function handleTurnClosed(sessionId, turnLocation, tailData) {
+      if (!sessionId || !turnLocation || !tailData || !tailData.closing || !tailData.closing.finalNode) return;
+      const turn = Number(tailData.turn);
+      const messageId = tailData.closing.finalNode.messageId;
+      if (!Number.isFinite(turn) || !messageId || !tailData.tokenUsage) return;
+      const key = turnTrackerKey(sessionId, turn);
+      const tracker = activeTurnChecks.get(key);
+      // Only turns whose opening was observed can be checked. Ignore already
+      // completed history loaded on a page refresh instead of marking it failed.
+      if (!tracker) return;
+      if (tracker.finalized || tracker.phase === "settling") return;
+      const when = tailData.closing.time;
+      const result = estimate(tailData.tokenUsage, when, rateState);
+      if (!result) { activeTurnChecks.delete(key); return; }
+      tracker.phase = "settling";
+      tracker.closedAt = Number(turnLocation.end && turnLocation.end.time) || Date.now();
+      const mixed = !Number.isFinite(tracker.startedAt) || windowChangesDuringTurn(turnLocation, when, tracker.startedAt);
+      const record = {
+        messageId, sessionId: String(sessionId), turn,
+        status: "checking", reason: null,
+        window: result.window, windowReason: windowReason(when),
+        expectedCny: result.cny,
+        actualCny: null, differenceCny: null, toleranceCny: CHECK_TOLERANCE_CNY,
+        before: tracker.baseline, beforeAt: tracker.baseline ? tracker.baseline.fetchedAt : null,
+        after: null, afterAt: null,
+        startedAt: tracker.startedAt, closedAt: tracker.closedAt, mixedWindow: mixed,
+      };
+      tracker.record = record;
+      if (tracker.concurrent) {
+        finalizeTurnCheck(tracker, { status: "unavailable", reason: "concurrent-activity" });
+        return;
+      }
+      publishTurnCheck(record);
+      if (typeof settleBalanceForTurn === "function") {
+        void settleBalanceForTurn(tracker, result, mixed);
+      } else if (!tracker.baseline) {
+        finalizeTurnCheck(tracker, { status: "unavailable", reason: tracker.baselineError || "no-before-balance" });
+      }
+    }
+
+    function checkLabel(check) {
+      if (!check) return null;
+      if (check.status === "checking") return "Checking deduction…";
+      if (check.status === "match") return "Deducted " + formatAmount("¥", check.actualCny) + " ✓ matched to estimate";
+      if (check.status === "mismatch") {
+        return "Deducted " + formatAmount("¥", check.actualCny) + " ≠ expected " + formatAmount("¥", check.expectedCny);
+      }
+      if (check.status === "mixed") return "Deducted " + formatAmount("¥", check.actualCny) + " · window changed during turn";
+      return "Deduction not checked";
+    }
+
+    function checkDetails(check) {
+      if (!check) return "";
+      const lines = ["Balance sanity check — " + (check.status || "unknown").toUpperCase() + "."];
+      if (check.windowReason) lines.push("Window rule: " + check.windowReason);
+      if (check.before) {
+        lines.push("Wallet CNY before: " + formatExactCny(check.before.totalCny)
+          + " (top-up " + formatExactCny(check.before.normalCny) + ", bonus " + formatExactCny(check.before.bonusCny)
+          + ") at " + new Date(check.before.fetchedAt).toLocaleTimeString("en-SG", { timeZone: "Asia/Singapore", hour12: true }) + " SGT.");
+      }
+      if (check.after) {
+        lines.push("Wallet CNY after: " + formatExactCny(check.after.totalCny)
+          + " (top-up " + formatExactCny(check.after.normalCny) + ", bonus " + formatExactCny(check.after.bonusCny)
+          + ") at " + new Date(check.after.fetchedAt).toLocaleTimeString("en-SG", { timeZone: "Asia/Singapore", hour12: true }) + " SGT.");
+      }
+      if (Number.isFinite(check.actualCny)) lines.push("Actual wallet deduction: " + formatExactCny(check.actualCny) + ".");
+      if (Number.isFinite(check.expectedCny)) {
+        lines.push("Expected at displayed " + (check.window === "peak" ? "Peak" : "Off-peak") + " rates: " + formatExactCny(check.expectedCny) + ".");
+      }
+      if (Number.isFinite(check.differenceCny)) {
+        lines.push("Difference (actual − expected): " + formatSignedCny(check.differenceCny)
+          + "; match tolerance ±" + formatExactCny(CHECK_TOLERANCE_CNY) + ".");
+      }
+      if (check.reason) lines.push("Status reason: " + check.reason + ".");
+      if (check.mixedWindow) lines.push("This turn crossed a pricing-window boundary, so a single closing-time rate cannot be verified against the aggregate usage.");
+      if (check.status === "mismatch") lines.push("Concurrent account activity, a promotional rate, or a price-table change can also cause a difference; this is not an official bill.");
+      return lines.join("\n");
+    }
+
     function formatAmount(symbol, value) {
       // One rule for both currencies: round to four decimal places, then drop
       // insignificant trailing zeros (and a bare decimal point).
@@ -284,6 +607,7 @@ window.__ModuleLoader__.load({
       return [
         "Estimated with DeepSeek CNY list prices — " + (result.peak ? "Peak" : "Off-peak") + ".",
         "Reply time: " + date.toLocaleString("en-SG", { timeZone: "Asia/Singapore", hour12: false }) + " SGT.",
+        "Window rule: " + windowReason(when),
         "Uncached input: " + n(usage.uncachedInputTokens) + " tok × ¥" + r.cacheMiss + "/M",
         "Cache read: " + n(result.cacheRead) + " tok × ¥" + r.cacheHit + "/M",
         "Cache write: " + n(result.cacheWrite) + " tok × ¥" + r.cacheMiss + "/M",
@@ -301,6 +625,7 @@ window.__ModuleLoader__.load({
     function CostMeter(props) {
       const fx = React.useSyncExternalStore(subscribeRates, ratesSnapshot, ratesSnapshot);
       const balance = React.useSyncExternalStore(subscribeBalance, balanceSnapshot, balanceSnapshot);
+      React.useSyncExternalStore(subscribeTurnChecks, turnChecksSnapshot, turnChecksSnapshot);
       React.useEffect(() => { void requestBalanceRefresh(); }, []);
       const messageId = props.messageId;
       const tailNode = props.useChat((snapshot) => snapshot.nodes.values().find((node) =>
@@ -317,15 +642,17 @@ window.__ModuleLoader__.load({
       const windowText = t(result.peak ? "peak" : "offPeak");
       const tip = details(usage, when, result);
       const clock = formatClock12(when);
+      const check = getTurnCheck(messageId);
+      const checkText = checkLabel(check);
       const balanceText = balance.status === "ready" || balance.status === "stale"
         ? balanceLabel(balance.wallets, balance.bonusWallets) : null;
       return h("span", {
         className: "dsh-cost-meter",
         "data-dsh-cost-meter": "",
         "data-window": result.window,
-        title: tip,
+        title: tip + (check ? "\n\n" + checkDetails(check) : ""),
         "aria-label": windowText + ", estimated " + result.displayCny + " or " + result.displaySgd
-          + (balanceText ? ", " + balanceText : ""),
+          + (balanceText ? ", " + balanceText : "") + (checkText ? ", " + checkText : ""),
       },
       h("span", { className: "dsh-cost-meter__window" }, windowText),
       h("span", { className: "dsh-cost-meter__sep", "aria-hidden": true }, "·"),
@@ -339,7 +666,38 @@ window.__ModuleLoader__.load({
           "data-balance-status": balance.status,
           title: "DeepSeek account balance, fetched " + new Date(balance.fetchedAt).toLocaleTimeString("en-SG", { hour12: true }) + " SGT. Refreshes at most once a minute and after new replies.",
         }, balanceText),
+      ] : []),
+      ...(checkText ? [
+        h("span", { className: "dsh-cost-meter__sep", "aria-hidden": true }, "·"),
+        h("span", {
+          className: "dsh-cost-meter__check",
+          "data-check-status": check.status,
+          title: checkDetails(check),
+        }, checkText),
       ] : []));
+    }
+
+    function TurnMonitor(props) {
+      const sessionId = props.sessionId;
+      const latestTurn = props.useChat((snapshot) => {
+        const order = snapshot.timeline.turnOrder;
+        if (order.length === 0) return null;
+        return snapshot.timeline.turns.get(order[order.length - 1]) || null;
+      });
+      const tail = props.useChat((snapshot) => {
+        if (!latestTurn) return null;
+        return snapshot.nodes.values().find((node) => node.kind === "turn-tail"
+          && node.data && node.data.turn === latestTurn.turn) || null;
+      });
+      React.useEffect(() => {
+        if (latestTurn && latestTurn.status === "open") beginTrackedTurn(sessionId, latestTurn);
+      }, [sessionId, latestTurn]);
+      React.useEffect(() => {
+        if (latestTurn && latestTurn.status === "closed" && tail && tail.data && tail.data.closing) {
+          handleTurnClosed(sessionId, latestTurn, tail.data);
+        }
+      }, [sessionId, latestTurn, tail]);
+      return null;
     }
 
     function apply(ctx) {
@@ -350,12 +708,15 @@ window.__ModuleLoader__.load({
         const timer = setInterval(() => { void refreshRates(); }, DAY_MS);
         return () => { clearInterval(timer); };
       }, "deepseek-cost-meter: refresh FX on open and daily");
+      let disposed = false;
       let balanceInFlight = null;
+      let balanceInFlightStartedAt = 0;
       let lastBalanceAttempt = 0;
       const balanceRefresherForContext = async (force) => {
         if (balanceInFlight) return balanceInFlight;
         if (!force && Date.now() - lastBalanceAttempt < BALANCE_REQUEST_GAP_MS) return null;
         lastBalanceAttempt = Date.now();
+        balanceInFlightStartedAt = Date.now();
         const read = async () => {
           try {
             const result = await ctx.remote.account.getBalance({
@@ -382,12 +743,22 @@ window.__ModuleLoader__.load({
         return balanceInFlight;
       };
       balanceRefresher = balanceRefresherForContext;
+      const settleForContext = (tracker, result, mixed) => verifyTurnBalance(tracker, result, mixed, async (notBefore) => {
+        if (balanceInFlight && balanceInFlightStartedAt < notBefore) {
+          try { await balanceInFlight; } catch (error) { /* the next read reports its own error */ }
+        }
+        await balanceRefresherForContext(true);
+        return balanceState.status === "ready" ? balanceState : null;
+      }, () => disposed);
+      settleBalanceForTurn = settleForContext;
       ctx.effect(() => {
         void balanceRefresherForContext(true);
         const timer = setInterval(() => { void balanceRefresherForContext(true); }, BALANCE_REFRESH_MS);
         return () => {
+          disposed = true;
           clearInterval(timer);
           if (balanceRefresher === balanceRefresherForContext) balanceRefresher = null;
+          if (settleBalanceForTurn === settleForContext) settleBalanceForTurn = null;
         };
       }, "deepseek-cost-meter: account balance refresh");
       ctx.effect(() => {
@@ -403,6 +774,12 @@ window.__ModuleLoader__.load({
         order: 20,
         locale: NS,
       }, CostMeter));
+      ctx.slots.inject("conversation.composer.dock", () => ctx.slots.register({
+        name: "conversation.composer.dock",
+        id: "deepseek-cost-meter-turn-monitor",
+        order: 90,
+        locale: NS,
+      }, TurnMonitor));
     }
 
     return {
@@ -413,6 +790,11 @@ window.__ModuleLoader__.load({
         DEFAULT_RATES, parseFrankfurter, ratesSnapshot, subscribeRates, publishRates, makeRates,
         balanceSnapshot, subscribeBalance, publishBalance, balanceLabel, formatWalletBalance,
         CN_PUBLIC_HOLIDAYS,
+        walletTotals, assessBalanceDelta, windowReason, windowChangesDuringTurn,
+        beginTrackedTurn, handleTurnClosed, verifyTurnBalance, finalizeTurnCheck,
+        turnTrackers: activeTurnChecks, publishTurnCheck, getTurnCheck, subscribeTurnChecks,
+        turnChecksSnapshot, checkLabel, checkDetails, formatExactCny, formatSignedCny, TurnMonitor,
+        CHECK_TOLERANCE_CNY, CHECK_STORAGE_KEY,
       },
     };
   },

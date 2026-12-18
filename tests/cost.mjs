@@ -13,6 +13,8 @@ const context = {
   Number,
   Array,
   Set,
+  setTimeout,
+  clearTimeout,
 }
 vm.runInNewContext(fs.readFileSync(path.join(here, '..', 'client.js'), 'utf8'), context)
 assert.equal(loaded.id, '@local/dsh-deepseek-cost-meter')
@@ -30,6 +32,10 @@ const {
   parseFrankfurter, ratesSnapshot, subscribeRates, publishRates, makeRates,
   balanceLabel, formatWalletBalance, balanceSnapshot, publishBalance, subscribeBalance,
   CN_PUBLIC_HOLIDAYS,
+  walletTotals, assessBalanceDelta, windowReason, windowChangesDuringTurn,
+  beginTrackedTurn, handleTurnClosed, verifyTurnBalance, turnTrackers,
+  publishTurnCheck, getTurnCheck, checkLabel, checkDetails, formatExactCny,
+  CHECK_TOLERANCE_CNY,
 } = plugin.__test
 const peak = (s) => isPeak(new Date(s))
 assert.equal(peak('2026-12-18T01:00:00Z'), true, 'Friday first peak start')
@@ -91,7 +97,7 @@ const when = Date.parse('2026-12-18T15:04:00Z')
 const snapshot = { nodes: { values: () => [{ kind: 'turn-tail', data: { tokenUsage: usage, closing: { time: when, finalNode: { messageId: 'm1' } } } }] } }
 const tree = CostMeter({ messageId: 'm1', useChat: (selector) => selector(snapshot), t: (key) => (key === 'offPeak' ? 'Off-peak' : 'Peak') })
 assert.equal(tree.props['data-window'], 'off-peak')
-assert.equal(tree.children.map((c) => c.children.join('')).join(''), 'Off-peak·¥0.1593 ≈ S$0.0309·11:04 PM')
+assert.equal(tree.children.map((c) => c.children.join('')).join(''), 'Off-peak·¥0.1593 ≈ S$0.0309·' + formatClock12(when))
 
 const live = parseFrankfurter({ base: 'USD', date: '2026-12-18', rates: { CNY: 6.8, SGD: 1.34 } })
 assert.equal(live.usdCny, 6.8)
@@ -126,4 +132,107 @@ publishBalance({ status: 'ready', wallets: [{ currency: 'CNY', balance: '10.50' 
 assert.equal(balanceNotified, 1)
 assert.equal(balanceSnapshot().status, 'ready')
 unsubscribeBalance()
-console.log('DeepSeek cost meter: pricing/window/12h tests passed; turn-25 example', r.displayCny, r.displaySgd, r.window)
+
+// Balance-delta reconciliation: a CNY balance decrease is compared with the
+// list-price estimate for the displayed pricing window.
+const mixedWallets = walletTotals({
+  wallets: [{ currency: 'CNY', balance: '100.00000000' }, { currency: 'USD', balance: '0E-16' }],
+  bonusWallets: [{ currency: 'CNY', balance: '2.50000000' }],
+})
+assert.equal(mixedWallets.normalCny, 100)
+assert.equal(mixedWallets.bonusCny, 2.5)
+assert.equal(mixedWallets.totalCny, 102.5)
+const before = { ...mixedWallets, fetchedAt: Date.parse('2026-12-18T15:00:00Z') }
+const afterBonus = {
+  normalCny: 100, bonusCny: roundTest(2.5 - r.cny), totalCny: roundTest(102.5 - r.cny),
+  fetchedAt: Date.parse('2026-12-18T15:00:02Z'),
+}
+function roundTest(value) { return Math.round(value * 1e8) / 1e8 }
+const matched = assessBalanceDelta(r.cny, before, afterBonus)
+assert.equal(matched.status, 'match')
+assert.ok(Math.abs(matched.actualCny - r.cny) < 1e-8)
+assert.ok(Math.abs(matched.differenceCny) < 1e-8)
+assert.equal(assessBalanceDelta(r.cny, before, { ...afterBonus, totalCny: roundTest(afterBonus.totalCny - 0.002) }).status, 'mismatch')
+assert.equal(assessBalanceDelta(r.cny, before, { ...afterBonus, totalCny: roundTest(afterBonus.totalCny + 0.002) }, { mixed: true }).status, 'mixed')
+assert.equal(assessBalanceDelta(r.cny, before, { ...afterBonus, totalCny: 103 }, { concurrent: true }).status, 'unavailable')
+const increased = assessBalanceDelta(r.cny, before, { ...afterBonus, totalCny: 103 })
+assert.equal(increased.status, 'unavailable')
+assert.equal(increased.reason, 'balance-increased')
+assert.equal(assessBalanceDelta(r.cny, null, afterBonus).status, 'unavailable')
+assert.equal(CHECK_TOLERANCE_CNY, 0.000001)
+
+assert.match(windowReason(Date.parse('2026-10-01T02:00:00Z')), /^Off-peak.*public-holiday/)
+assert.match(windowReason(Date.parse('2026-12-18T02:00:00Z')), /^Peak.*inside a weekday peak window/)
+assert.match(windowReason(Date.parse('2026-12-19T02:00:00Z')), /^Off-peak.*weekend/)
+assert.match(windowReason(Date.parse('2026-12-18T04:00:00Z')), /^Off-peak.*outside the weekday peak windows/)
+assert.equal(windowChangesDuringTurn({ end: { time: Date.parse('2026-12-18T03:30:00Z') } }, Date.parse('2026-12-18T03:30:00Z'), Date.parse('2026-12-18T03:00:00Z')), false)
+assert.equal(windowChangesDuringTurn({ end: { time: Date.parse('2026-12-18T04:01:00Z') } }, Date.parse('2026-12-18T04:01:00Z'), Date.parse('2026-12-18T03:59:00Z')), true)
+assert.equal(windowChangesDuringTurn({ end: { time: Date.parse('2026-12-18T10:01:00Z') } }, Date.parse('2026-12-18T10:01:00Z'), Date.parse('2026-12-18T04:00:00Z')), true, 'both ends off-peak but the turn crossed the 06:00–10:00 UTC window')
+
+assert.equal(formatExactCny(0.15927084), '¥0.15927084')
+assert.equal(formatExactCny(1.5), '¥1.5')
+assert.equal(formatExactCny(-0.001), '-¥0.001')
+assert.equal(checkLabel({ status: 'match', actualCny: r.cny, expectedCny: r.cny }), 'Deducted ¥0.1593 ✓ matched to estimate')
+assert.equal(checkLabel({ status: 'mismatch', actualCny: 0.9, expectedCny: 1 }), 'Deducted ¥0.9 ≠ expected ¥1')
+assert.equal(checkLabel({ status: 'mixed', actualCny: r.cny }), 'Deducted ¥0.1593 · window changed during turn')
+assert.equal(checkLabel({ status: 'unavailable' }), 'Deduction not checked')
+
+// End-to-end state transition: open turn -> baseline captured -> close with
+// final usage -> polling returns a settled wallet decrease -> MATCH.
+turnTrackers.clear()
+const trackStart = Date.parse('2026-12-18T15:00:00Z')
+const beforeState = {
+  status: 'ready', wallets: [{ currency: 'CNY', balance: '100.00000000' }],
+  bonusWallets: [{ currency: 'CNY', balance: '2.50000000' }], fetchedAt: trackStart, error: null,
+}
+publishBalance(beforeState)
+beginTrackedTurn('sess-1', { turn: 7, status: 'open', start: { time: trackStart + 1000 } })
+const tracker = turnTrackers.get('sess-1:7')
+assert.ok(tracker && tracker.baseline)
+assert.equal(tracker.baseline.totalCny, 102.5)
+const afterState = {
+  status: 'ready', wallets: [{ currency: 'CNY', balance: '100.00000000' }],
+  bonusWallets: [{ currency: 'CNY', balance: (2.5 - r.cny).toFixed(8) }],
+  fetchedAt: trackStart + 3000, error: null,
+}
+handleTurnClosed('sess-1', {
+  turn: 7, status: 'closed', start: { time: trackStart + 1000 }, end: { time: trackStart + 2500 },
+}, { turn: 7, tokenUsage: usage, closing: { time: when, finalNode: { messageId: 'm-check' } } })
+assert.equal(getTurnCheck('m-check').status, 'checking')
+let fakeReads = 0
+await verifyTurnBalance(tracker, r, false, async () => (++fakeReads === 1 ? beforeState : afterState), () => false, { pollMs: 5, settleMs: 20, timeoutMs: 1000 })
+const settledCheck = getTurnCheck('m-check')
+assert.equal(settledCheck.status, 'match')
+assert.ok(Math.abs(settledCheck.actualCny - r.cny) < 1e-8)
+assert.equal(settledCheck.window, 'off-peak')
+assert.equal(settledCheck.before.totalCny, 102.5)
+assert.ok(settledCheck.after.bonusCny < 2.5, 'deduction is observed from the bonus wallet too')
+assert.match(checkDetails(settledCheck), /Actual wallet deduction: ¥0\.15927084/)
+assert.match(checkDetails(settledCheck), /Expected at displayed Off-peak rates: ¥0\.15927084/)
+assert.match(checkDetails(settledCheck), /Window rule: Off-peak/)
+assert.match(checkDetails(settledCheck), /Difference \(actual − expected\): ¥0; match tolerance ±¥0\.000001/)
+assert.ok(fakeReads >= 2)
+assert.equal(turnTrackers.has('sess-1:7'), false)
+
+// A turn whose opening was missed still refreshes the wallet for the next
+// turn, but never claims that a deduction was verified.
+const noBaselineTracker = {
+  key: 'sess-nb:8', sessionId: 'sess-nb', turn: 8, startedAt: trackStart, closedAt: trackStart + 2500,
+  phase: 'settling', baseline: null, baselineError: 'missed-turn-start',
+  concurrent: false, finalized: false,
+  record: { messageId: 'm-nb', status: 'checking', window: 'off-peak', expectedCny: r.cny },
+}
+turnTrackers.set(noBaselineTracker.key, noBaselineTracker)
+await verifyTurnBalance(noBaselineTracker, r, false, async () => afterState, () => false, { pollMs: 5, settleMs: 20, timeoutMs: 1000 })
+const noBaselineRecord = getTurnCheck('m-nb')
+assert.equal(noBaselineRecord.status, 'unavailable')
+assert.equal(noBaselineRecord.reason, 'missed-turn-start')
+assert.equal(noBaselineRecord.after.totalCny, afterBonus.totalCny)
+assert.equal(turnTrackers.has(noBaselineTracker.key), false)
+
+const checkSnapshot = { nodes: { values: () => [{ kind: 'turn-tail', data: { turn: 7, tokenUsage: usage, closing: { time: when, finalNode: { messageId: 'm-check' } } } }] } }
+const treeWithCheck = CostMeter({ messageId: 'm-check', useChat: (selector) => selector(checkSnapshot), t: (key) => (key === 'offPeak' ? 'Off-peak' : 'Peak') })
+assert.match(treeWithCheck.props.title, /Balance sanity check — MATCH/)
+const treeWithCheckText = treeWithCheck.children.map((c) => c.children.join('')).join('')
+assert.ok(treeWithCheckText.endsWith('·Deducted ¥0.1593 ✓ matched to estimate'))
+console.log('DeepSeek cost meter: pricing, holiday, FX, balance and reconciliation tests passed; turn-25 example', r.displayCny, r.displaySgd, r.window)

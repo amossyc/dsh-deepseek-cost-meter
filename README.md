@@ -21,10 +21,13 @@ For every completed assistant reply, to the right of the usual action icons and 
 - **Estimated SGD conversion** (both currency amounts blue)
 - **12-hour local time** with AM/PM; older replies include the date
 - **Current DeepSeek account balance** at the far right, through DSH's signed-in account service
+- **Per-turn balance-delta sanity check** — after a new turn, the plugin compares the observed CNY wallet decrease with the cost implied by the displayed window and shows a match, a difference, or why it could not verify
 
 Both currency amounts are rounded to four decimal places, then trailing zeros (and a bare decimal point) are removed. The balance follows DSH's own two-decimal display rule.
 
 Earlier-reply footers that carry the meter stay visible without hovering. The plugin also shows a detailed price/token/FX breakdown in the footer's hover tooltip.
+
+The balance check currently appears on turns tracked while the plugin was running. The previous screenshots predate that check.
 
 ## Installation
 
@@ -47,6 +50,20 @@ There is no build step and no package to install. The bundle is `@local/dsh-deep
 
 See [`docs/DETAIL.md`](docs/DETAIL.md) for formulas and the full list of limitations. This is an estimate at public list prices, **not an invoice**.
 
+## Balance-delta sanity check
+
+Before a new turn starts, the plugin keeps the last successful CNY balance read as its baseline. After the turn closes, it polls the wallet again until the CNY total decreases and stays unchanged for 3.6 seconds (maximum 20 seconds). It compares:
+
+```text
+observed deduction = CNY balance before − CNY balance after
+expected cost      = DSH turn token buckets × the displayed Peak/Off-peak rates
+difference         = observed deduction − expected cost
+```
+
+Both the topped-up and bonus CNY wallets are included. A match is within ±¥0.000001. The footer shows `Deducted ¥… ✓ matched to estimate` on a match, an amber warning when the amounts differ, or `Deduction not checked` when no reliable comparison is available. The hover tooltip shows the before/after wallet breakdown, actual deduction, expected cost, difference and the weekday/holiday reason for the window.
+
+The check is marked inconclusive if there was another active turn, the balance rose, no debit appeared within 20 seconds, the pre-turn baseline was missing or stale, or the turn crossed a pricing-window boundary. A difference is a sanity warning, not proof of overcharging: external API activity, promotional pricing or a changed price table can also explain it. Final check results (including the before/after CNY amounts) are kept in browser `localStorage` (`dsh-deepseek-cost-meter.debits.v1`, last 100); checks in progress are not persisted.
+
 ## Privacy and network
 
 The plugin is client-side. It adds two kinds of read to the existing DSH Web session:
@@ -54,7 +71,7 @@ The plugin is client-side. It adds two kinds of read to the existing DSH Web ses
 - a CORS-enabled `GET` to `api.frankfurter.dev` for exchange rates;
 - DSH's own `remote.account.getBalance` call for the signed-in account.
 
-No API key is requested or stored. Account credentials stay inside DSH. Balance values are held in memory only; only FX rates are cached in local storage.
+No API key is requested or stored. Account credentials stay inside DSH. FX rates and completed sanity-check results are cached in local storage; active balance state is held in memory.
 
 ## Development
 
@@ -63,7 +80,7 @@ node --check client.js
 node tests/cost.mjs
 ```
 
-The tests cover price-window boundaries (including UTC→Singapore time and all official 2026–2027 holiday rest dates), CNY and SGD arithmetic, formatting, the 12-hour clock, FX response parsing, rate-store notifications and balance formatting. No dependencies are needed for development.
+The tests cover price-window boundaries (including UTC→Singapore time and all official 2026–2027 holiday rest dates), CNY and SGD arithmetic, formatting, the 12-hour clock, FX response parsing, rate-store notifications, balance formatting and the balance-delta match/mismatch/mixed/unavailable state machine. No dependencies are needed for development.
 
 ## License
 
