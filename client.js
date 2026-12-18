@@ -11,6 +11,7 @@ window.__ModuleLoader__.load({
   id: "@local/dsh-deepseek-cost-meter",
   factory(require) {
     const React = require("react");
+    const { createPortal } = require("react-dom");
     const h = React.createElement;
 
     const NS = "deepseekCostMeter";
@@ -94,7 +95,9 @@ window.__ModuleLoader__.load({
     };
 
     const CSS = [
-      ".dsh-cost-meter{order:10;display:inline-flex;align-items:center;gap:5px;height:calc(28px + var(--dsh-content-font-delta,0px));padding:6px 4px;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(24px + var(--dsh-content-font-delta,0px));white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}",
+      ".dsh-cost-meter{order:10;display:inline-flex;min-width:0}",
+      ".dsh-cost-meter__trigger{display:inline-flex;align-items:center;gap:5px;height:calc(28px + var(--dsh-content-font-delta,0px));padding:6px 4px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font-family:inherit;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(24px + var(--dsh-content-font-delta,0px));white-space:nowrap;font-variant-numeric:tabular-nums;cursor:pointer}",
+      ".dsh-cost-meter__trigger:hover,.dsh-cost-meter__trigger[aria-expanded='true']{background:var(--dsw-alias-interactive-bg-hover)}",
       ".dsh-cost-meter__window{font-weight:600}",
       ".dsh-cost-meter[data-window='off-peak'] .dsh-cost-meter__window{color:var(--dsw-alias-state-success-primary)}",
       ".dsh-cost-meter[data-window='peak'] .dsh-cost-meter__window{color:var(--dsw-alias-state-warn-primary)}",
@@ -103,12 +106,33 @@ window.__ModuleLoader__.load({
       ".dsh-cost-meter__check .dsh-cost-meter__amount{color:var(--dsw-static-blue-400)}",
       ".dsh-cost-meter__check[data-check-status='match']{color:var(--dsw-alias-state-success-primary)}",
       ".dsh-cost-meter__check[data-check-status='mismatch'],.dsh-cost-meter__check[data-check-status='mixed']{color:var(--dsw-alias-state-warn-primary)}",
+      ".dsh-cost-meter-dialog{position:fixed;z-index:1100;box-sizing:border-box;width:max-content;min-width:min(360px,calc(100vw - 24px));max-width:min(470px,calc(100vw - 24px));padding:16px;border:0;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);cursor:default;max-height:calc(100dvh - 12px - max(12px,var(--dsh-frame-overlay-top,12px)));overflow-x:hidden;overflow-y:auto;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);position-area:none;top:max(12px,var(--dsh-frame-overlay-top,12px));bottom:calc(anchor(top) + 8px);left:anchor(left);right:12px;position-try-fallbacks:--dsh-cost-meter-window,--dsh-cost-meter-opposite,--dsh-cost-meter-wide-opposite,--dsh-cost-meter-tall,--dsh-cost-meter-viewport;align-self:end;justify-self:start;height:fit-content;min-height:0;margin:0;text-align:left;font-variant-numeric:tabular-nums}",
+      ".dsh-cost-meter-dialog__title{display:flex;justify-content:space-between;align-items:baseline;gap:16px;margin-bottom:8px;color:var(--dsw-alias-label-primary);font-size:13px;font-weight:500;line-height:18px}",
+      ".dsh-cost-meter-dialog__title-value{white-space:nowrap;font-variant-numeric:tabular-nums}",
+      ".dsh-cost-meter-dialog__rule{margin-bottom:10px;border-top:0.5px solid var(--dsw-alias-border-l2)}",
+      ".dsh-cost-meter-dialog__section{display:flex;justify-content:space-between;align-items:baseline;gap:16px;margin-bottom:6px;color:var(--dsw-alias-label-primary);font-weight:500}",
+      ".dsh-cost-meter-dialog__status[data-check-status='match']{color:var(--dsw-alias-state-success-primary)}",
+      ".dsh-cost-meter-dialog__status[data-check-status='mismatch'],.dsh-cost-meter-dialog__status[data-check-status='mixed']{color:var(--dsw-alias-state-warn-primary)}",
+      ".dsh-cost-meter-dialog__rows{display:grid;grid-template-columns:minmax(100px,auto) minmax(0,1fr);gap:5px 16px}",
+      ".dsh-cost-meter-dialog__row{display:contents}",
+      ".dsh-cost-meter-dialog__label{color:var(--dsw-alias-label-tertiary)}",
+      ".dsh-cost-meter-dialog__value{min-width:0;color:var(--dsw-alias-label-secondary);text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}",
+      ".dsh-cost-meter-dialog__value--off-peak{color:var(--dsw-alias-state-success-primary);font-weight:600}",
+      ".dsh-cost-meter-dialog__value--peak{color:var(--dsw-alias-state-warn-primary);font-weight:600}",
+      ".dsh-cost-meter-dialog__amount{color:var(--dsw-static-blue-400)}",
+      ".dsh-cost-meter-dialog__note{margin-top:8px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:17px}",
+      ".dsh-cost-meter-dialog__note>div+div{margin-top:3px}",
       "[data-turn-tail] span:has(> span > button[aria-haspopup='dialog']){display:contents}",
       "[data-turn-tail] span:has(> span > button[aria-haspopup='dialog']) > span:first-child{margin-left:8px}",
       "[data-turn-tail]:has(.dsh-cost-meter) span:has(> span > button[aria-haspopup='dialog']) > span:last-child{display:none}",
       ".dsh-cost-meter__time{font-weight:400}",
       "[data-turn-tail]:has(.dsh-cost-meter) > div:last-child{opacity:1 !important;transition:none !important}",
       "@media (max-width:640px){.dsh-cost-meter{display:none}}",
+      "@position-try --dsh-cost-meter-window{position-area:none;top:max(12px,var(--dsh-frame-overlay-top,12px));bottom:calc(anchor(top) + 8px);left:12px;right:12px;margin:0;align-self:safe end;justify-self:safe end}",
+      "@position-try --dsh-cost-meter-opposite{top:calc(anchor(bottom) + 8px);bottom:12px;align-self:start}",
+      "@position-try --dsh-cost-meter-wide-opposite{top:calc(anchor(bottom) + 8px);bottom:12px;left:12px;right:12px;align-self:start;justify-self:safe end}",
+      "@position-try --dsh-cost-meter-tall{position-area:none;top:max(12px,var(--dsh-frame-overlay-top,12px));bottom:12px;left:anchor(left);right:12px;margin:0;align-self:safe start;justify-self:start}",
+      "@position-try --dsh-cost-meter-viewport{position-area:none;inset:max(12px,var(--dsh-frame-overlay-top,12px)) 12px 12px;margin:0;align-self:safe start;justify-self:safe end}",
     ].join("\n");
 
     function shanghaiDate(date) {
@@ -607,6 +631,143 @@ window.__ModuleLoader__.load({
       return lines.join("\n");
     }
 
+    function dialogRow(label, value, valueClass) {
+      return h("div", { className: "dsh-cost-meter-dialog__row", key: label },
+        h("span", { className: "dsh-cost-meter-dialog__label" }, label),
+        h("span", { className: "dsh-cost-meter-dialog__value" + (valueClass ? " " + valueClass : "") }, value));
+    }
+
+    function formatCacheHitPercent(usage) {
+      if (usage.cacheReadTokens === undefined) return null;
+      const promptTokens = (Number(usage.totalTokens) || 0) - (Number(usage.outputTokens) || 0);
+      if (!(promptTokens > 0)) return null;
+      const hit = Math.min(Math.max(Number(usage.cacheReadTokens) || 0, 0), promptTokens);
+      if (hit === promptTokens) return "100";
+      const raw = hit / promptTokens * 100;
+      let places = 1;
+      let text = raw.toFixed(places);
+      while (Number(text) >= 100 && places < 8) {
+        places += 1;
+        text = raw.toFixed(places);
+      }
+      return text.replace(/\.?0+$/, "");
+    }
+
+    function dialogStatusLabel(check) {
+      if (!check) return "Not recorded";
+      if (check.status === "checking") return "⏳ Checking…";
+      if (check.status === "match") return "✓ Matched";
+      if (check.status === "mismatch") return "⚠ Difference";
+      if (check.status === "mixed") return "⚠ Window mixed";
+      return "? Not checked";
+    }
+
+    function dialogStatusNote(check) {
+      if (!check) return "No balance check was recorded for this earlier reply.";
+      if (check.status === "checking") return "DeepSeek posts wallet debits in batches. Waiting for the balance to settle before judging the deduction.";
+      if (check.status === "match") return "The observed wallet deduction agrees with the token-based estimate for the displayed price window.";
+      if (check.status === "mismatch") return "The settled wallet deduction differs from the estimate. Concurrent account activity, promotional pricing or a changed price table can also explain a difference.";
+      if (check.status === "mixed") return "This turn crossed a Peak/Off-peak boundary, so aggregate usage priced at one closing-time rate is not a reliable comparison.";
+      const reasons = {
+        "no-before-balance": "No balance reading was available before the turn started. Reloading the plugin or opening the reply from history can cause this.",
+        "baseline-after-start": "The only available balance reading was taken after the turn started, so it cannot be a clean baseline.",
+        "baseline-too-old": "The latest balance reading before the turn was more than five minutes old.",
+        "missed-turn-start": "The plugin did not observe the turn opening, so it could not capture a starting balance.",
+        "missing-start-time": "The turn start time was unavailable.",
+        "missing-data": "There was not enough data to compare the deduction.",
+        "concurrent-activity": "Another tracked turn was active during this check, so the wallet debit cannot be attributed safely.",
+        "balance-increased": "The CNY wallet balance increased instead of decreasing during this check.",
+        "no-debit-observed": "No CNY wallet debit was observed within the 150-second check window.",
+        "balance-not-settled": "The wallet balance kept changing and did not settle within the 150-second check window.",
+      };
+      return reasons[check.reason] || "No trustworthy balance comparison was available for this turn.";
+    }
+
+    function CostDetailsDialog(props) {
+      const { usage, when, result, check, windowText, panelRef, anchorName } = props;
+      const rate = result.rate;
+      const fx = result.fx;
+      const count = (value) => Number(value || 0).toLocaleString("en-US");
+      const actualCny = check && Number.isFinite(check.actualCny) ? check.actualCny : null;
+      const sgdPerCny = actualCny !== null
+        ? (Number.isFinite(check.sgdPerCny) ? check.sgdPerCny : fx.sgdPerCny)
+        : fx.sgdPerCny;
+      const headlineCny = actualCny !== null ? actualCny : result.cny;
+      const headline = formatAmount("¥", headlineCny) + " ≈ " + formatAmount("S$", headlineCny * sgdPerCny);
+      const routes = (usage.routes || []).map((route) => route.provider + "/" + route.model).join(", ");
+      const cacheHit = formatCacheHitPercent(usage);
+      const estimateRows = [
+        dialogRow("Price window", windowText, result.window === "off-peak" ? "dsh-cost-meter-dialog__value--off-peak" : "dsh-cost-meter-dialog__value--peak"),
+      ];
+      if (routes) estimateRows.push(dialogRow("Provider / model", routes));
+      estimateRows.push(dialogRow("Reply time", new Date(when).toLocaleString("en-SG", {
+        timeZone: "Asia/Singapore", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: true,
+      }) + " SGT"));
+      if (cacheHit !== null) estimateRows.push(dialogRow("Cache hit", cacheHit + "%"));
+      estimateRows.push(dialogRow("Turn total", count(usage.totalTokens) + " tok"));
+      estimateRows.push(dialogRow("Uncached input", count(usage.uncachedInputTokens) + " tok × ¥" + rate.cacheMiss + "/M"));
+      estimateRows.push(dialogRow("Cache read", count(result.cacheRead) + " tok × ¥" + rate.cacheHit + "/M"));
+      estimateRows.push(dialogRow("Cache write", count(result.cacheWrite) + " tok × ¥" + rate.cacheMiss + "/M"));
+      estimateRows.push(dialogRow("Output", count(usage.outputTokens) + " tok × ¥" + rate.output + "/M"));
+      estimateRows.push(dialogRow("Estimated cost", h("span", { className: "dsh-cost-meter-dialog__amount" }, result.displayCny + " ≈ " + result.displaySgd)));
+
+      const balanceRows = [];
+      if (check) {
+        if (actualCny !== null) {
+          balanceRows.push(dialogRow("Actual deduction", h("span", { className: "dsh-cost-meter-dialog__amount" },
+            formatAmount("¥", actualCny) + " ≈ " + formatAmount("S$", actualCny * sgdPerCny))));
+        }
+        if (Number.isFinite(check.expectedCny)) {
+          balanceRows.push(dialogRow("Expected at " + windowText + " rates", formatAmount("¥", check.expectedCny)));
+        }
+        if (Number.isFinite(check.differenceCny)) {
+          balanceRows.push(dialogRow("Difference", formatSignedCny(check.differenceCny)));
+        }
+        if (check.before || check.after) {
+          const before = check.before;
+          const after = check.after;
+          balanceRows.push(dialogRow("Top-up wallet", before && after
+            ? formatExactCny(before.normalCny) + " → " + formatExactCny(after.normalCny)
+            : before ? formatExactCny(before.normalCny) : formatExactCny(after.normalCny)));
+          balanceRows.push(dialogRow("Bonus wallet", before && after
+            ? formatExactCny(before.bonusCny) + " → " + formatExactCny(after.bonusCny)
+            : before ? formatExactCny(before.bonusCny) : formatExactCny(after.bonusCny)));
+        }
+      }
+
+      const notes = [
+        fx.source + ": US$1 = ¥" + fx.usdCny + " = S$" + fx.usdSgd + " · rate date " + fx.date + ".",
+        fx.fetchedAt > 0
+          ? "FX fetched " + new Date(fx.fetchedAt).toLocaleString("en-SG", { timeZone: "Asia/Singapore", hour12: true }) + " SGT."
+          : "FX from bundled fallback snapshot.",
+        "Estimate uses public CNY list prices with the displayed window — not an invoice. Holiday calendar covers the 2026–2027 State Council rest dates.",
+      ];
+      return h("div", {
+        ref: panelRef,
+        className: "dsh-cost-meter-dialog",
+        role: "dialog",
+        "aria-label": "Cost and balance details for reply at " + formatClock12(when),
+        style: { positionAnchor: anchorName },
+      },
+      h("div", { className: "dsh-cost-meter-dialog__title" },
+        h("span", null, actualCny !== null ? "Deducted from balance" : "Estimated cost"),
+        h("span", { className: "dsh-cost-meter-dialog__title-value" }, headline)),
+      h("div", { className: "dsh-cost-meter-dialog__rule", "aria-hidden": true }),
+      h("div", { className: "dsh-cost-meter-dialog__rows" }, ...estimateRows),
+      h("div", { className: "dsh-cost-meter-dialog__note" }, windowReason(when)),
+      h("div", { className: "dsh-cost-meter-dialog__rule", "aria-hidden": true }),
+      h("div", { className: "dsh-cost-meter-dialog__section" },
+        h("span", null, "Balance check"),
+        h("span", {
+          className: "dsh-cost-meter-dialog__status",
+          "data-check-status": check ? check.status : "unavailable",
+        }, dialogStatusLabel(check))),
+      ...(balanceRows.length > 0 ? [h("div", { className: "dsh-cost-meter-dialog__rows" }, ...balanceRows)] : []),
+      h("div", { className: "dsh-cost-meter-dialog__note" }, dialogStatusNote(check)),
+      h("div", { className: "dsh-cost-meter-dialog__rule", "aria-hidden": true }),
+      h("div", { className: "dsh-cost-meter-dialog__note" }, ...notes.map((note, index) => h("div", { key: index }, note))));
+    }
+
     function formatAmount(symbol, value) {
       // One rule for both currencies: round to four decimal places, then drop
       // insignificant trailing zeros (and a bare decimal point).
@@ -682,7 +843,31 @@ window.__ModuleLoader__.load({
       const fx = React.useSyncExternalStore(subscribeRates, ratesSnapshot, ratesSnapshot);
       const balance = React.useSyncExternalStore(subscribeBalance, balanceSnapshot, balanceSnapshot);
       React.useSyncExternalStore(subscribeTurnChecks, turnChecksSnapshot, turnChecksSnapshot);
+      const dialogId = React.useId();
+      const [dialogOpen, setDialogOpen] = React.useState(false);
+      const rootRef = React.useRef(null);
+      const panelRef = React.useRef(null);
+      const anchorName = "--dsh-cost-meter-" + dialogId.replace(/[^\w-]/g, "");
       React.useEffect(() => { void requestBalanceRefresh(); }, []);
+      React.useEffect(() => {
+        if (!dialogOpen) return undefined;
+        const onKeyDown = (event) => {
+          if (event.key === "Escape") {
+            setDialogOpen(false);
+            if (rootRef.current) rootRef.current.querySelector(".dsh-cost-meter__trigger")?.focus();
+          }
+        };
+        const onPointerDown = (event) => {
+          if (rootRef.current?.contains(event.target) || panelRef.current?.contains(event.target)) return;
+          setDialogOpen(false);
+        };
+        document.addEventListener("keydown", onKeyDown);
+        document.addEventListener("pointerdown", onPointerDown, true);
+        return () => {
+          document.removeEventListener("keydown", onKeyDown);
+          document.removeEventListener("pointerdown", onPointerDown, true);
+        };
+      }, [dialogOpen]);
       const messageId = props.messageId;
       const tailNode = props.useChat((snapshot) => snapshot.nodes.values().find((node) =>
         node.kind === "turn-tail" && node.data && node.data.closing
@@ -696,7 +881,6 @@ window.__ModuleLoader__.load({
       if (result === null) return null;
       const t = props.t;
       const windowText = t(result.peak ? "peak" : "offPeak");
-      const tip = details(usage, when, result);
       const clock = formatClock12(when);
       const check = getTurnCheck(messageId);
       const checkText = checkLabel(check);
@@ -713,7 +897,6 @@ window.__ModuleLoader__.load({
           h("span", {
             className: "dsh-cost-meter__balance",
             "data-balance-status": balance.status,
-            title: "DeepSeek account balance, fetched " + new Date(balance.fetchedAt).toLocaleTimeString("en-SG", { hour12: true }) + " SGT. Refreshes at most once a minute and after new replies.",
           }, balanceText));
       }
       if (checkText) {
@@ -722,18 +905,32 @@ window.__ModuleLoader__.load({
           h("span", {
             className: "dsh-cost-meter__check",
             "data-check-status": check.status,
-            title: checkDetails(check),
           }, ...checkChildren(check)));
       }
+      const trigger = h("button", {
+        type: "button",
+        className: "dsh-cost-meter__trigger",
+        "aria-haspopup": "dialog",
+        "aria-expanded": dialogOpen,
+        "aria-label": clock + ", " + windowText
+          + (balanceText ? ", " + balanceText : "") + (checkText ? ", " + checkText : "")
+          + ". Open cost and balance details.",
+        onClick: () => {
+          if (!dialogOpen) void requestBalanceRefresh();
+          setDialogOpen(!dialogOpen);
+        },
+      }, ...children);
       return h("span", {
+        ref: rootRef,
         className: "dsh-cost-meter",
         "data-dsh-cost-meter": "",
         "data-window": result.window,
-        title: tip + (check ? "\n\n" + checkDetails(check) : ""),
-        "aria-label": clock + ", " + windowText
-          + (balanceText ? ", " + balanceText : "") + (checkText ? ", " + checkText : ""),
+        style: { anchorName },
       },
-      ...children);
+      trigger,
+      dialogOpen ? createPortal(h(CostDetailsDialog, {
+        usage, when, result, check, windowText, panelRef, anchorName,
+      }), document.body) : null);
     }
 
     function TurnMonitor(props) {
@@ -854,6 +1051,7 @@ window.__ModuleLoader__.load({
         beginTrackedTurn, handleTurnClosed, verifyTurnBalance, finalizeTurnCheck,
         turnTrackers: activeTurnChecks, publishTurnCheck, getTurnCheck, subscribeTurnChecks,
         turnChecksSnapshot, checkLabel, checkAmountText, checkChildren, checkDetails, formatExactCny, formatSignedCny, TurnMonitor,
+        CostDetailsDialog, dialogStatusLabel, dialogStatusNote, formatCacheHitPercent,
         CHECK_TOLERANCE_CNY, CHECK_STORAGE_KEY,
       },
     };

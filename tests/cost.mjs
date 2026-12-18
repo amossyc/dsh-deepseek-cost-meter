@@ -22,13 +22,17 @@ const reactStub = {
   createElement: (...args) => ({ type: args[0], props: args[1], children: args.slice(2) }),
   useSyncExternalStore: (_subscribe, get) => get(),
   useEffect: () => {},
+  useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
+  useRef: (initial) => ({ current: initial }),
+  useId: () => ':cost-test:',
 }
 const treeText = (node) => typeof node === 'string' ? node
   : Array.isArray(node) ? node.map(treeText).join('')
     : node && node.children ? treeText(node.children) : ''
 const plugin = loaded.factory((name) => {
-  assert.equal(name, 'react')
-  return reactStub
+  if (name === 'react') return reactStub
+  if (name === 'react-dom') return { createPortal: (node) => node }
+  assert.fail('unexpected module: ' + name)
 })
 const {
   isPeak, estimate, formatAmount, formatClock12, CostMeter, DEFAULT_RATES,
@@ -38,6 +42,7 @@ const {
   walletTotals, assessBalanceDelta, windowReason, windowChangesDuringTurn,
   beginTrackedTurn, handleTurnClosed, verifyTurnBalance, turnTrackers,
   publishTurnCheck, getTurnCheck, checkLabel, checkChildren, checkDetails, formatExactCny,
+  CostDetailsDialog, dialogStatusLabel, dialogStatusNote, formatCacheHitPercent,
   CHECK_TOLERANCE_CNY,
 } = plugin.__test
 const peak = (s) => isPeak(new Date(s))
@@ -100,7 +105,10 @@ const when = Date.parse('2026-12-18T15:04:00Z')
 const snapshot = { nodes: { values: () => [{ kind: 'turn-tail', data: { tokenUsage: usage, closing: { time: when, finalNode: { messageId: 'm1' } } } }] } }
 const tree = CostMeter({ messageId: 'm1', useChat: (selector) => selector(snapshot), t: (key) => (key === 'offPeak' ? 'Off-peak' : 'Peak') })
 assert.equal(tree.props['data-window'], 'off-peak')
-assert.equal(tree.children.map((c) => c.children.join('')).join(''), formatClock12(when) + '·Off-peak')
+assert.equal(treeText(tree), formatClock12(when) + '·Off-peak')
+assert.equal(tree.children[0].type, 'button')
+assert.equal(tree.children[0].props['aria-haspopup'], 'dialog')
+assert.equal(tree.children[0].props['aria-expanded'], false)
 
 const live = parseFrankfurter({ base: 'USD', date: '2026-12-18', rates: { CNY: 6.8, SGD: 1.34 } })
 assert.equal(live.usdCny, 6.8)
@@ -280,10 +288,29 @@ assert.ok(Math.abs(diffCheck.differenceCny - 0.05) < 0.0000001)
 
 const checkSnapshot = { nodes: { values: () => [{ kind: 'turn-tail', data: { turn: 7, tokenUsage: usage, closing: { time: when, finalNode: { messageId: 'm-check' } } } }] } }
 const treeWithCheck = CostMeter({ messageId: 'm-check', useChat: (selector) => selector(checkSnapshot), t: (key) => (key === 'offPeak' ? 'Off-peak' : 'Peak') })
-assert.match(treeWithCheck.props.title, /Balance sanity check — MATCH/)
+assert.equal(treeWithCheck.props.title, undefined)
 const treeWithCheckText = treeText(treeWithCheck)
 assert.equal(treeWithCheckText, formatClock12(when) + '·Off-peak·Balance ¥50.00·Deducted ¥0.1593 ≈ S$0.0309 ✓')
-const checkNode = treeWithCheck.children.find((child) => child.props && child.props.className === 'dsh-cost-meter__check')
+const checkNode = treeWithCheck.children[0].children.find((child) => child.props && child.props.className === 'dsh-cost-meter__check')
 assert.equal(treeText(checkNode), 'Deducted ¥0.1593 ≈ S$0.0309 ✓')
 assert.equal(checkNode.children.filter((part) => typeof part !== 'string').every((part) => part.props.className === 'dsh-cost-meter__amount'), true)
+assert.equal(formatCacheHitPercent(usage), '99.7')
+assert.equal(formatCacheHitPercent({ totalTokens: 541279, outputTokens: 1726, cacheReadTokens: 539392 }), '99.97')
+assert.equal(formatCacheHitPercent({ totalTokens: 1, outputTokens: 1, cacheReadTokens: 0 }), null)
+const detailsTree = CostDetailsDialog({ usage, when, result: r, check: settledCheck, windowText: 'Off-peak', panelRef: null, anchorName: '--test' })
+const detailsText = treeText(detailsTree)
+assert.equal(detailsTree.props.role, 'dialog')
+assert.match(detailsText, /Deducted from balance¥0\.1593 ≈ S\$0\.0309/)
+assert.match(detailsText, /Price windowOff-peak/)
+assert.match(detailsText, /Provider \/ modeldeepseek-account\/deepseek-flash/)
+assert.match(detailsText, /Turn total5,863,530 tok/)
+assert.match(detailsText, /Uncached input14,839 tok × ¥1\/M/)
+assert.match(detailsText, /Cache read5,841,792 tok × ¥0\.02\/M/)
+assert.match(detailsText, /Output6,899 tok × ¥4\/M/)
+assert.match(detailsText, /Balance check✓ Matched/)
+assert.match(detailsText, /Actual deduction¥0\.1593 ≈ S\$0\.0309/)
+assert.match(detailsText, /The observed wallet deduction agrees/)
+assert.equal(dialogStatusLabel({ status: 'match' }), '✓ Matched')
+assert.equal(dialogStatusLabel({ status: 'unavailable' }), '? Not checked')
+assert.equal(dialogStatusLabel(null), 'Not recorded')
 console.log('DeepSeek cost meter: pricing, holiday, FX, balance and reconciliation tests passed; turn-25 example', r.displayCny, r.displaySgd, r.window)

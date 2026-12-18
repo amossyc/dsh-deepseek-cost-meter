@@ -52,9 +52,21 @@ The holiday calendar is a **manual constant** covering 2026–2027. The State Co
 
 The time follows the user's local clock in a 12-hour format with AM/PM. Today's replies show just the time; older replies include their date.
 
-The deducted CNY and SGD figures use the same display rule: round to four decimal places, then strip insignificant trailing zeros (and a bare decimal point). Both amounts are blue; the off-peak label is green and the peak label is amber. The former inline estimated `CNY ≈ SGD` pair has moved to the tooltip only.
+The deducted CNY and SGD figures use the same display rule: round to four decimal places, then strip insignificant trailing zeros (and a bare decimal point). Both amounts are blue; the off-peak label is green and the peak label is amber. The former inline estimated `CNY ≈ SGD` pair is available in the details dialog.
 
 All earlier assistant-reply footers carrying the cost meter stay visible without hovering. DSH hides non-latest action rows with a hover-only opacity rule; the plugin overrides only that visibility rule for rows with its meter.
+
+## Details dialog
+
+The footer meter is a button. Clicking anywhere on it opens a portaled dialog anchored above the trigger, following DSH's own Turn-usage dialog skin and CSS anchor placement (with viewport fallbacks and vertical scrolling). Click the trigger again, press Escape, or click outside to close it. The trigger exposes `aria-haspopup="dialog"` and `aria-expanded`; no native `title` hover text is used.
+
+The dialog shows the same grouped statistics in a two-column label/value layout:
+
+- a headline with the actual deduction when known, otherwise the estimate
+- **pricing calculation:** price window, provider/model, reply time, cache-hit percentage, total tokens, uncached input, cache read, cache write and output token counts with their per-million rates, then the estimated CNY and SGD
+- the detailed reason for the displayed window
+- **balance check:** result status, actual deduction and its SGD equivalent when known, expected cost, signed difference, top-up and bonus wallet before → after, and a plain-language explanation when a comparison is unavailable
+- footnotes for the FX source, cross-rate, rate date and fetch time, plus the list-price/non-invoice caveat and holiday coverage
 
 ## DeepSeek balance
 
@@ -89,7 +101,7 @@ Results displayed in the reply footer:
 | `mixed` | `Deducted ¥… ≈ S$… · ⚠ window mixed` | The actual debit was observed, but the turn's start-to-end interval crossed a Peak/Off-peak boundary; aggregated usage priced at one closing-time rate is not a reliable comparison |
 | `unavailable` | `Est. ¥… ≈ S$… · ?` | Rough token-based cost is shown, but there is no trustworthy comparison: missing/stale pre-turn baseline, concurrent turn activity, balance rose, balance request failed, no debit appeared within 150 seconds, or balance had not settled |
 
-The hover tooltip records the full status wording, before/after total and wallet split, actual deduction and its SGD equivalent, expected amount, signed difference, matching tolerance and the weekday/weekend/holiday reason for the displayed window. Status text/icons are green for match and amber for mismatch/mixed, while the currency amounts remain blue. Final records persist in `localStorage` key `dsh-deepseek-cost-meter.debits.v2` (latest 100); a `checking` record is not persisted. The obsolete v1 timing heuristic's saved results are discarded.
+The details dialog records the full status wording, before/after total and wallet split, actual deduction and its SGD equivalent, expected amount, signed difference, matching tolerance and the weekday/weekend/holiday reason for the displayed window. Status text/icons are green for match and amber for mismatch/mixed, while the currency amounts remain blue. Final records persist in `localStorage` key `dsh-deepseek-cost-meter.debits.v2` (latest 100); a `checking` record is not persisted. The obsolete v1 timing heuristic's saved results are discarded.
 
 This is a sanity check, not an audit. A `mismatch` can come from real concurrent API usage on the same account outside DSH, a promotional or changed DeepSeek price, or platform rounding larger than the tolerance. If another tracked turn is active during capture or settlement, or balance rises during the check, the plugin reports `unavailable` rather than attributing the delta.
 
