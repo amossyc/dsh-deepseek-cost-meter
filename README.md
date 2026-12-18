@@ -16,12 +16,11 @@ Both screenshots are footer-only crops from a real local DSH session — no conv
 
 For every completed assistant reply, to the right of the usual action icons and Usage reading, the current footer order is:
 
-- **12-hour local time** at the left with AM/PM; older replies include the date
-- **Peak / Off-peak** price window, green for off-peak and amber for peak
+- **12-hour local time + Peak / Off-peak label** joined as one compact, state-coloured cluster with no dot between them. Both are green off-peak and amber at peak; older replies include the date.
 - **Current DeepSeek account balance** after the window, through DSH's signed-in account service
 - **One deduction block** at the end: `Deducted ¥… ≈ S$…` followed by a per-turn sanity result. It compares the observed CNY wallet decrease with the cost implied by the displayed window.
 
-Example: `11:35 PM · Off-peak · Balance ¥22.89 · Deducted ¥1.2769 ≈ S$0.2479 ✓`.
+Example: `11:35 PM Off-peak · Balance ¥22.89 · Deducted ¥1.2769 ≈ S$0.2479 ✓`.
 
 The deducted CNY and SGD figures are rounded to four decimal places, then trailing zeros (and a bare decimal point) are removed, and both are blue. The original list-price estimate in CNY and SGD is also shown in the details dialog rather than taking space in the footer. The balance follows DSH's own two-decimal display rule.
 
@@ -68,7 +67,7 @@ difference         = observed deduction − expected cost
 
 While the deduction is still settling, or when no trustworthy check is possible, the footer still shows the list-price estimate in both currencies: `Est. ¥0.0117 ≈ S$0.0023 · ⏳` (or `· ?` when the check is unavailable). These amounts are blue like the final deduction figures. The estimate is replaced by the observed wallet deduction once a check completes.
 
-Both the topped-up and bonus CNY wallets are included. A match is within ±¥0.000001. The compact footer uses `⏳` while checking, `✓` for a match, `· ≠ Est. ¥…` for an amber difference, `· ⚠ window mixed` when the turn crossed a pricing boundary, and `?` when no reliable comparison is available. Click the meter to open a formatted dialog with the full status explanation, token buckets and prices, model, cache-hit share, reply time, original CNY/SGD estimate, before/after top-up and bonus wallets, actual deduction and its SGD equivalent, difference, matching tolerance, price-window reason, FX source and holiday-calendar note.
+Both the topped-up and bonus CNY wallets are included. A match is within ±¥0.000001. The compact footer uses `⏳` while checking, `✓` for a match, `· ≠ Est. ¥…` for an amber difference, `· ⚠ window mixed` when the turn crossed a pricing boundary, and `?` when no reliable comparison is available. Click the meter to open a formatted dialog with the full status explanation, price window and reply time, original CNY/SGD estimate, before/after top-up and bonus wallets, actual deduction and its SGD equivalent, difference, price-window reason, FX source and holiday-calendar note. It deliberately does not repeat the model, cache-hit or token-bucket rows already available from DSH's own Usage button.
 
 The check is marked inconclusive if there was another active turn, the balance rose, no debit appeared within 150 seconds, the pre-turn baseline was missing or stale, or the turn crossed a pricing-window boundary. A difference is a sanity warning, not proof of overcharging: external API activity, promotional pricing or a changed price table can also explain it. Final check results (including the before/after CNY amounts) are kept in browser `localStorage` (`dsh-deepseek-cost-meter.debits.v2`, last 100); checks in progress are not persisted. Results from the earlier v1 timing heuristic are discarded.
 

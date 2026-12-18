@@ -50,7 +50,7 @@ That is 33 official rest dates in 2026 and 29 in 2027. The make-up working weeke
 
 The holiday calendar is a **manual constant** covering 2026–2027. The State Council normally publishes the next year’s schedule in late autumn, and adjustments are possible, so a future year needs its notice added to `CN_PUBLIC_HOLIDAYS`. Before that update the code falls back to the ordinary weekend/weekday schedule for those dates. It does not compute lunar-calendar dates.
 
-The time follows the user's local clock in a 12-hour format with AM/PM. Today's replies show just the time; older replies include their date.
+The time follows the user's local clock in a 12-hour format with AM/PM. Today's replies show just the time; older replies include their date. Time and price-window label share a compact `.dsh-cost-meter__when` cluster (4px gap, no dot); both use the state colour: green for Off-peak and amber for Peak.
 
 The deducted CNY and SGD figures use the same display rule: round to four decimal places, then strip insignificant trailing zeros (and a bare decimal point). Both amounts are blue; the off-peak label is green and the peak label is amber. The former inline estimated `CNY ≈ SGD` pair is available in the details dialog.
 
@@ -60,12 +60,12 @@ All earlier assistant-reply footers carrying the cost meter stay visible without
 
 The footer meter is a button. Clicking anywhere on it opens a portaled dialog anchored above the trigger, following DSH's own Turn-usage dialog skin and CSS anchor placement (with viewport fallbacks and vertical scrolling). Click the trigger again, press Escape, or click outside to close it. The trigger exposes `aria-haspopup="dialog"` and `aria-expanded`; no native `title` hover text is used.
 
-The dialog shows the same grouped statistics in a two-column label/value layout:
+The dialog is deliberately limited to information the plugin adds. It does not repeat the provider/model, cache-hit percentage or token-bucket rows from DSH's own Usage popup. Its compact two-column label/value layout shows:
 
-- a headline with the actual deduction when known, otherwise the estimate
-- **pricing calculation:** price window, provider/model, reply time, cache-hit percentage, total tokens, uncached input, cache read, cache write and output token counts with their per-million rates, then the estimated CNY and SGD
+- a headline with the original estimated CNY and SGD cost
+- **pricing:** price window and reply time
 - the detailed reason for the displayed window
-- **balance check:** result status, actual deduction and its SGD equivalent when known, expected cost, signed difference, top-up and bonus wallet before → after, and a plain-language explanation when a comparison is unavailable
+- **balance check:** result status, actual deduction and its SGD equivalent when known, signed difference from the estimate, top-up and bonus wallet before → after, and a plain-language explanation when a comparison is unavailable
 - footnotes for the FX source, cross-rate, rate date and fetch time, plus the list-price/non-invoice caveat and holiday coverage
 
 ## DeepSeek balance

@@ -98,9 +98,10 @@ window.__ModuleLoader__.load({
       ".dsh-cost-meter{order:10;display:inline-flex;min-width:0}",
       ".dsh-cost-meter__trigger{display:inline-flex;align-items:center;gap:5px;height:calc(28px + var(--dsh-content-font-delta,0px));padding:6px 4px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font-family:inherit;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(24px + var(--dsh-content-font-delta,0px));white-space:nowrap;font-variant-numeric:tabular-nums;cursor:pointer}",
       ".dsh-cost-meter__trigger:hover,.dsh-cost-meter__trigger[aria-expanded='true']{background:var(--dsw-alias-interactive-bg-hover)}",
+      ".dsh-cost-meter__when{display:inline-flex;align-items:center;gap:4px}",
       ".dsh-cost-meter__window{font-weight:600}",
-      ".dsh-cost-meter[data-window='off-peak'] .dsh-cost-meter__window{color:var(--dsw-alias-state-success-primary)}",
-      ".dsh-cost-meter[data-window='peak'] .dsh-cost-meter__window{color:var(--dsw-alias-state-warn-primary)}",
+      ".dsh-cost-meter[data-window='off-peak'] .dsh-cost-meter__when{color:var(--dsw-alias-state-success-primary)}",
+      ".dsh-cost-meter[data-window='peak'] .dsh-cost-meter__when{color:var(--dsw-alias-state-warn-primary)}",
       ".dsh-cost-meter__balance{font-weight:400}",
       ".dsh-cost-meter__check{font-weight:600}",
       ".dsh-cost-meter__check .dsh-cost-meter__amount{color:var(--dsw-static-blue-400)}",
@@ -684,41 +685,24 @@ window.__ModuleLoader__.load({
     }
 
     function CostDetailsDialog(props) {
-      const { usage, when, result, check, windowText, panelRef, anchorName } = props;
-      const rate = result.rate;
+      const { when, result, check, windowText, panelRef, anchorName } = props;
       const fx = result.fx;
-      const count = (value) => Number(value || 0).toLocaleString("en-US");
       const actualCny = check && Number.isFinite(check.actualCny) ? check.actualCny : null;
       const sgdPerCny = actualCny !== null
         ? (Number.isFinite(check.sgdPerCny) ? check.sgdPerCny : fx.sgdPerCny)
         : fx.sgdPerCny;
-      const headlineCny = actualCny !== null ? actualCny : result.cny;
-      const headline = formatAmount("¥", headlineCny) + " ≈ " + formatAmount("S$", headlineCny * sgdPerCny);
-      const routes = (usage.routes || []).map((route) => route.provider + "/" + route.model).join(", ");
-      const cacheHit = formatCacheHitPercent(usage);
       const estimateRows = [
         dialogRow("Price window", windowText, result.window === "off-peak" ? "dsh-cost-meter-dialog__value--off-peak" : "dsh-cost-meter-dialog__value--peak"),
       ];
-      if (routes) estimateRows.push(dialogRow("Provider / model", routes));
       estimateRows.push(dialogRow("Reply time", new Date(when).toLocaleString("en-SG", {
         timeZone: "Asia/Singapore", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: true,
       }) + " SGT"));
-      if (cacheHit !== null) estimateRows.push(dialogRow("Cache hit", cacheHit + "%"));
-      estimateRows.push(dialogRow("Turn total", count(usage.totalTokens) + " tok"));
-      estimateRows.push(dialogRow("Uncached input", count(usage.uncachedInputTokens) + " tok × ¥" + rate.cacheMiss + "/M"));
-      estimateRows.push(dialogRow("Cache read", count(result.cacheRead) + " tok × ¥" + rate.cacheHit + "/M"));
-      estimateRows.push(dialogRow("Cache write", count(result.cacheWrite) + " tok × ¥" + rate.cacheMiss + "/M"));
-      estimateRows.push(dialogRow("Output", count(usage.outputTokens) + " tok × ¥" + rate.output + "/M"));
-      estimateRows.push(dialogRow("Estimated cost", h("span", { className: "dsh-cost-meter-dialog__amount" }, result.displayCny + " ≈ " + result.displaySgd)));
 
       const balanceRows = [];
       if (check) {
         if (actualCny !== null) {
           balanceRows.push(dialogRow("Actual deduction", h("span", { className: "dsh-cost-meter-dialog__amount" },
             formatAmount("¥", actualCny) + " ≈ " + formatAmount("S$", actualCny * sgdPerCny))));
-        }
-        if (Number.isFinite(check.expectedCny)) {
-          balanceRows.push(dialogRow("Expected at " + windowText + " rates", formatAmount("¥", check.expectedCny)));
         }
         if (Number.isFinite(check.differenceCny)) {
           balanceRows.push(dialogRow("Difference", formatSignedCny(check.differenceCny)));
@@ -750,8 +734,8 @@ window.__ModuleLoader__.load({
         style: { positionAnchor: anchorName },
       },
       h("div", { className: "dsh-cost-meter-dialog__title" },
-        h("span", null, actualCny !== null ? "Deducted from balance" : "Estimated cost"),
-        h("span", { className: "dsh-cost-meter-dialog__title-value" }, headline)),
+        h("span", null, "Estimated cost"),
+        h("span", { className: "dsh-cost-meter-dialog__title-value" }, result.displayCny + " ≈ " + result.displaySgd)),
       h("div", { className: "dsh-cost-meter-dialog__rule", "aria-hidden": true }),
       h("div", { className: "dsh-cost-meter-dialog__rows" }, ...estimateRows),
       h("div", { className: "dsh-cost-meter-dialog__note" }, windowReason(when)),
@@ -887,9 +871,9 @@ window.__ModuleLoader__.load({
       const balanceText = balance.status === "ready" || balance.status === "stale"
         ? balanceLabel(balance.wallets, balance.bonusWallets) : null;
       const children = [
-        h("span", { className: "dsh-cost-meter__time" }, clock),
-        h("span", { className: "dsh-cost-meter__sep", "aria-hidden": true }, "·"),
-        h("span", { className: "dsh-cost-meter__window" }, windowText),
+        h("span", { className: "dsh-cost-meter__when" },
+          h("span", { className: "dsh-cost-meter__time" }, clock),
+          h("span", { className: "dsh-cost-meter__window" }, windowText)),
       ];
       if (balanceText) {
         children.push(
