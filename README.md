@@ -1,6 +1,6 @@
 # DeepSeek cost meter for DSH
 
-A local plugin for the [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harness/en/guide/quickstart) Web UI. It adds an estimated DeepSeek API cost in a currency of your choice, the price window, and the current account balance to each completed reply's footer.
+A local plugin for the [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harness/en/guide/quickstart) Web UI. It adds an estimated DeepSeek API cost — always showing the yuan amount plus a display currency of your choice — the price window, and the current account balance to each completed reply's footer.
 
 **Before — stock DSH footer**
 
@@ -17,12 +17,12 @@ Both screenshots are footer-only crops from a real local DSH session.
 To the right of the usual action icons and Usage reading, the footer shows:
 
 ```text
-12:34 AM Off-peak · Balance ¥18.26 · Est. US$0.0239
+12:34 AM Off-peak · Balance ¥18.26 · Est. ¥0.1593 ≈ US$0.0239
 ```
 
 - **12-hour local time + Peak / Off-peak window** in one closer cluster, with no dot between them. Both use the state colour: green for Off-peak, amber for Peak.
 - **Current DeepSeek account balance** in its native wallet currency, refreshed from DSH's signed-in account service on startup, when the dialog opens, and about once a minute. Changing the cost display currency does not relabel the actual wallet balance.
-- **Estimated cost** in the selected display currency; **USD is the default**.
+- **Estimated cost** always showing **CNY first**, then the selected display currency when it is not CNY; **USD is the default**.
 
 All displayed cost amounts are rounded to four decimal places, then trailing zeros and a bare decimal point are removed. The currency amounts in the footer are blue. Earlier-reply footers carrying the meter stay visible without hovering.
 
@@ -35,9 +35,10 @@ The selector offers all **30 currencies currently supported by Frankfurter/ECB**
 `USD EUR GBP JPY CNY SGD AUD BRL CAD CHF CZK DKK HKD HUF IDR ILS INR ISK KRW MXN MYR NOK NZD PHP PLN RON SEK THB TRY ZAR`
 
 - USD is the default and the only default price base.
-- Selecting a currency changes the estimated cost immediately and persists in browser localStorage (`dsh-deepseek-cost-meter.currency.v1`).
-- USD and CNY use DeepSeek's own official price lists and do not use FX conversion. Their prices are not a simple conversion of each other.
-- Every other currency converts the official USD price using USD-based ECB reference rates.
+- Selecting a currency changes the displayed converted cost immediately and persists in browser localStorage (`dsh-deepseek-cost-meter.currency.v1`).
+- The CNY amount always uses DeepSeek's official CNY price list.
+- USD uses DeepSeek's official USD price list. USD and CNY are not a simple FX conversion of each other.
+- Every other selected currency converts the official USD price using USD-based ECB reference rates. A footer for EUR therefore shows `Est. ¥0.1593 ≈ €0.0223`: CNY official on the left, EUR converted from USD on the right.
 - Each option shows a representative flag, currency code and currency name. Flags are not one-to-one with countries (EUR uses the EU flag, USD is used beyond the US, etc.).
 - Flag images load from `flagcdn.com` when the dialog is opened. The currency list and FX conversion still work if flag images are unavailable.
 

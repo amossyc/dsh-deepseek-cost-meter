@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "DeepSeek cost meter",
-    "description": "Shows the peak/off-peak window, USD-default cost with 30 selectable currencies, 12-hour time and current DeepSeek balance beside each reply.",
+    "description": "Shows the peak/off-peak window, always-visible CNY estimate, USD-default display currency with 30 choices, 12-hour time and current DeepSeek balance beside each reply.",
     "detail": "docs/DETAIL.md"
   }
 }

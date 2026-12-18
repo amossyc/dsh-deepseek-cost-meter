@@ -1,9 +1,9 @@
 # DeepSeek cost meter
 
-Asks for no configuration. USD is the default display currency. Each completed assistant reply shows, beside its built-in **Usage … tok** reading: local 12-hour time, DeepSeek price window, current account balance in its native wallet currency, and the estimated cost in the selected display currency.
+Asks for no configuration. USD is the default display currency. Each completed assistant reply shows, beside its built-in **Usage … tok** reading: local 12-hour time, DeepSeek price window, current account balance in its native wallet currency, the yuan estimate always, and the selected display currency when it is not CNY.
 
 ```text
-12:34 AM Off-peak · Balance ¥18.26 · Est. US$0.0239
+12:34 AM Off-peak · Balance ¥18.26 · Est. ¥0.1593 ≈ US$0.0239
 ```
 
 ## Calculation
@@ -18,11 +18,11 @@ The plugin reads DSH's existing per-turn token accounting. DeepSeek publishes of
 
 `baseCost = (uncached input × miss price + cache-write input × miss price + cache-read input × hit price + output × output price) / 1,000,000`.
 
-- **USD (default):** use the official USD table directly.
-- **CNY:** use the official CNY table directly.
-- **Any other supported currency:** use the official USD table, then multiply by the USD→target rate from Frankfurter/ECB.
+- **CNY (always shown):** use the official CNY table directly.
+- **USD (default selection):** use the official USD table directly and show it beside CNY.
+- **Any other supported currency:** use the official USD table, multiply by the USD→target rate from Frankfurter/ECB, and show it beside CNY.
 
-USD and CNY are separate official price lists; they are not derived from one another by FX. The other currencies are display conversions of the USD list. Cache writes are priced at the cache-miss rate. Flash aliases `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp` use the Flash table; the V4 Pro table is included. Price tables are manual constants.
+USD and CNY are separate official price lists; they are not derived from one another by FX. The other currencies are display conversions of the USD list. On a CNY selection only ¥ is shown; for USD the footer shows `¥… ≈ US$…`; for EUR it shows the official CNY estimate together with the USD-converted EUR estimate. Cache writes are priced at the cache-miss rate. Flash aliases `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp` use the Flash table; the V4 Pro table is included. Price tables are manual constants.
 
 This is deterministic arithmetic performed locally from token counts DSH already recorded. It makes no model call and consumes no additional DeepSeek tokens.
 
@@ -79,10 +79,10 @@ The footer meter is a button. Clicking opens a portaled dialog anchored above it
 
 The dialog shows only plugin-specific information:
 
-- estimated cost in the selected currency, as the headline;
+- estimated cost as the headline: always official CNY, plus the selected currency when different;
 - price window and reply time;
 - plain-language weekday/weekend/holiday reason for that window;
-- official USD/CNY pricing or the USD→selected conversion and its rate source/date/fetch time;
+- explanation that CNY and USD use official lists directly, while another selected currency converts from USD with its rate source/date/fetch time;
 - list-price/non-invoice caveat and holiday coverage;
 - at the bottom, **Display currency** with a flag/code/name trigger and a dropdown of all 30 currencies.
 

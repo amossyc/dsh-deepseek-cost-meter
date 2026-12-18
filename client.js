@@ -451,8 +451,9 @@ window.__ModuleLoader__.load({
       }) + " SGT"));
       const notes = [];
       if (result.currency === "CNY") notes.push("Official DeepSeek CNY list price; no currency conversion applied.");
-      else if (result.currency === "USD") notes.push("Official DeepSeek USD list price; no currency conversion applied.");
-      else notes.push("Converted from the official DeepSeek USD price: 1 USD = " + result.fxRate + " " + result.currency
+      else if (result.currency === "USD") notes.push("USD and CNY both use their official DeepSeek price lists; no FX conversion between them is applied.");
+      else notes.push("CNY uses DeepSeek's official CNY list and USD uses its official USD list. The selected "
+        + result.currency + " is converted from USD: 1 USD = " + result.fxRate + " " + result.currency
         + " · " + fx.source + " · rate date " + fx.date + ".");
       if (result.fxRate !== null && fx.fetchedAt > 0) {
         notes.push("FX fetched " + new Date(fx.fetchedAt).toLocaleString("en-SG", { timeZone: "Asia/Singapore", hour12: true }) + " SGT.");
@@ -469,7 +470,8 @@ window.__ModuleLoader__.load({
       },
       h("div", { className: "dsh-cost-meter-dialog__title" },
         h("span", null, "Estimated cost"),
-        h("span", { className: "dsh-cost-meter-dialog__title-value" }, result.display)),
+        h("span", { className: "dsh-cost-meter-dialog__title-value" },
+          result.currency === "CNY" ? result.display : result.cnyDisplay + " ≈ " + result.display)),
       h("div", { className: "dsh-cost-meter-dialog__rule", "aria-hidden": true }),
       h("div", { className: "dsh-cost-meter-dialog__rows" }, ...estimateRows),
       h("div", { className: "dsh-cost-meter-dialog__note" }, windowReason(when)),
@@ -510,22 +512,32 @@ window.__ModuleLoader__.load({
     function estimate(usage, when, fx = rateState, currency = currencyCode) {
       const code = CURRENCY_BY_CODE[currency] ? currency : "USD";
       const priceCurrency = code === "CNY" ? "CNY" : "USD";
-      const table = priceTable(usage, priceCurrency);
-      if (table === null || usage.cacheReadTokens === undefined) return null;
+      const usdTable = priceTable(usage, "USD");
+      const cnyTable = priceTable(usage, "CNY");
+      if (usdTable === null || cnyTable === null || usage.cacheReadTokens === undefined) return null;
       const peak = isPeak(new Date(when));
-      const rate = peak ? table.peak : table.offPeak;
       const cacheRead = usage.cacheReadTokens || 0;
       const cacheWrite = usage.cacheWriteTokens || 0;
       // DeepSeek lists cache-hit and cache-miss input rates. A cache write is
       // prompt-side input, so it is priced at the cache-miss rate here.
-      const baseAmount = ((usage.uncachedInputTokens + cacheWrite) * rate.cacheMiss
-        + cacheRead * rate.cacheHit + usage.outputTokens * rate.output) / 1e6;
+      const costOf = (table) => {
+        const rate = peak ? table.peak : table.offPeak;
+        return {
+          amount: ((usage.uncachedInputTokens + cacheWrite) * rate.cacheMiss
+            + cacheRead * rate.cacheHit + usage.outputTokens * rate.output) / 1e6,
+          rate,
+        };
+      };
+      const usdBase = costOf(usdTable);
+      const cnyBase = costOf(cnyTable);
+      const table = priceCurrency === "CNY" ? cnyTable : usdTable;
+      const rate = peak ? table.peak : table.offPeak;
       let fxRate = null;
-      let amount = baseAmount;
+      let amount = code === "CNY" ? cnyBase.amount : usdBase.amount;
       if (code !== "USD" && code !== "CNY") {
         fxRate = Number(fx && fx.rates ? fx.rates[code] : NaN);
         if (!Number.isFinite(fxRate) || fxRate <= 0) return null;
-        amount = baseAmount * fxRate;
+        amount = usdBase.amount * fxRate;
       }
       return {
         peak,
@@ -536,6 +548,10 @@ window.__ModuleLoader__.load({
         amount,
         fxRate,
         display: formatMoney(code, amount),
+        cnyAmount: cnyBase.amount,
+        cnyDisplay: formatMoney("CNY", cnyBase.amount),
+        usdAmount: usdBase.amount,
+        usdDisplay: formatMoney("USD", usdBase.amount),
         rate,
         cacheRead,
         cacheWrite,
@@ -586,6 +602,7 @@ window.__ModuleLoader__.load({
       const t = props.t;
       const windowText = t(result.peak ? "peak" : "offPeak");
       const clock = formatClock12(when);
+      const estimateText = result.currency === "CNY" ? result.display : result.cnyDisplay + " ≈ " + result.display;
       const balanceText = balance.status === "ready" || balance.status === "stale"
         ? balanceLabel(balance.wallets, balance.bonusWallets) : null;
       const children = [
@@ -605,14 +622,14 @@ window.__ModuleLoader__.load({
         h("span", { className: "dsh-cost-meter__sep", "aria-hidden": true }, "·"),
         h("span", { className: "dsh-cost-meter__estimate" },
           "Est. ",
-          h("span", { className: "dsh-cost-meter__amount" }, result.display)));
+          h("span", { className: "dsh-cost-meter__amount" }, estimateText)));
       const trigger = h("button", {
         type: "button",
         className: "dsh-cost-meter__trigger",
         "aria-haspopup": "dialog",
         "aria-expanded": dialogOpen,
         "aria-label": clock + ", " + windowText
-          + (balanceText ? ", " + balanceText : "") + ", estimated " + result.amount + " " + result.currency
+          + (balanceText ? ", " + balanceText : "") + ", estimated " + estimateText
           + ". Open cost details.",
         onClick: () => {
           if (!dialogOpen) void requestBalanceRefresh();
