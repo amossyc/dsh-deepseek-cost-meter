@@ -6,11 +6,11 @@ A local plugin for the [DeepSeek Harness](https://deepseek-harness.github.io/dee
 
 ![Stock DSH reply footer showing only Usage and a 24-hour clock](docs/assets/before-stock-footer.png)
 
-**After — an earlier version of the meter, before later layout changes**
+**After — current layout, shown with SGD selected (USD is the default)**
 
-![DSH reply footer with Off-peak, CNY and SGD, time and account balance](docs/assets/after-cost-meter.png)
+![DSH reply footer with time and Off-peak in green, native account balance, and the official CNY estimate beside the selected SGD conversion](docs/assets/after-cost-meter.png)
 
-Both screenshots are footer-only crops from a real local DSH session.
+Both screenshots are footer-only crops from a real local DSH session. The after image deliberately shows the persisted SGD selection: CNY is always shown first, with the selected display currency beside it.
 
 ## What it shows
 
