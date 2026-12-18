@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-deepseek-cost-meter",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "description": "DSH reply-footer meter: peak/off-peak window, estimated CNY cost, daily-refreshed SGD conversion, 12-hour time, and current DeepSeek balance.",
   "license": "MIT",

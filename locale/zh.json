@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "DeepSeek 费用计",
-    "description": "在每条回复的 token 用量旁显示高峰/低谷时段、估算的人民币费用、每日更新的新加坡元换算、12 小时制时间以及当前 DeepSeek 余额。",
+    "description": "在每条回复的 token 用量旁显示高峰/低谷时段、默认美元并可选 30 种货币的估算费用、12 小时制时间以及当前 DeepSeek 余额。",
     "detail": "docs/DETAIL.md"
   }
 }

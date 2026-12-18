@@ -16,32 +16,92 @@ window.__ModuleLoader__.load({
 
     const NS = "deepseekCostMeter";
     const DAY_MS = 24 * 60 * 60 * 1000;
-    const RATE_URL = "https://api.frankfurter.dev/v1/latest?base=USD&symbols=SGD,CNY";
-    const RATE_STORAGE_KEY = "dsh-deepseek-cost-meter.fx.v1";
+    const RATE_URL = "https://api.frankfurter.dev/v1/latest?base=USD";
+    const RATE_STORAGE_KEY = "dsh-deepseek-cost-meter.fx.v2";
+    const CURRENCY_STORAGE_KEY = "dsh-deepseek-cost-meter.currency.v1";
+    // All currencies currently published by Frankfurter/ECB (30 including USD).
+    // Flags are a representative country/region for the currency, not a claim
+    // that the currency belongs to only one country.
+    const CURRENCIES = [
+      { code: "USD", name: "United States Dollar", flag: "us", symbol: "US$" },
+      { code: "EUR", name: "Euro", flag: "eu", symbol: "€" },
+      { code: "GBP", name: "British Pound", flag: "gb", symbol: "£" },
+      { code: "JPY", name: "Japanese Yen", flag: "jp", symbol: "JP¥" },
+      { code: "CNY", name: "Chinese Yuan", flag: "cn", symbol: "¥" },
+      { code: "SGD", name: "Singapore Dollar", flag: "sg", symbol: "S$" },
+      { code: "AUD", name: "Australian Dollar", flag: "au", symbol: "A$" },
+      { code: "BRL", name: "Brazilian Real", flag: "br", symbol: "R$" },
+      { code: "CAD", name: "Canadian Dollar", flag: "ca", symbol: "C$" },
+      { code: "CHF", name: "Swiss Franc", flag: "ch", symbol: "CHF " },
+      { code: "CZK", name: "Czech Koruna", flag: "cz", symbol: "Kč", suffix: true },
+      { code: "DKK", name: "Danish Krone", flag: "dk", symbol: "kr", suffix: true },
+      { code: "HKD", name: "Hong Kong Dollar", flag: "hk", symbol: "HK$" },
+      { code: "HUF", name: "Hungarian Forint", flag: "hu", symbol: "Ft", suffix: true },
+      { code: "IDR", name: "Indonesian Rupiah", flag: "id", symbol: "Rp " },
+      { code: "ILS", name: "Israeli New Shekel", flag: "il", symbol: "₪" },
+      { code: "INR", name: "Indian Rupee", flag: "in", symbol: "₹" },
+      { code: "ISK", name: "Icelandic Króna", flag: "is", symbol: "kr", suffix: true },
+      { code: "KRW", name: "South Korean Won", flag: "kr", symbol: "₩" },
+      { code: "MXN", name: "Mexican Peso", flag: "mx", symbol: "MX$" },
+      { code: "MYR", name: "Malaysian Ringgit", flag: "my", symbol: "RM " },
+      { code: "NOK", name: "Norwegian Krone", flag: "no", symbol: "kr", suffix: true },
+      { code: "NZD", name: "New Zealand Dollar", flag: "nz", symbol: "NZ$" },
+      { code: "PHP", name: "Philippine Peso", flag: "ph", symbol: "₱" },
+      { code: "PLN", name: "Polish Złoty", flag: "pl", symbol: "zł", suffix: true },
+      { code: "RON", name: "Romanian Leu", flag: "ro", symbol: "lei", suffix: true },
+      { code: "SEK", name: "Swedish Krona", flag: "se", symbol: "kr", suffix: true },
+      { code: "THB", name: "Thai Baht", flag: "th", symbol: "฿" },
+      { code: "TRY", name: "Turkish Lira", flag: "tr", symbol: "₺" },
+      { code: "ZAR", name: "South African Rand", flag: "za", symbol: "R" },
+    ];
+    const CURRENCY_BY_CODE = Object.fromEntries(CURRENCIES.map((currency) => [currency.code, currency]));
     const DEFAULT_RATES = Object.freeze({
-      usdCny: 6.7051, usdSgd: 1.3017, date: "2026-12-17", fetchedAt: 0, source: "bundled snapshot",
+      base: "USD",
+      rates: Object.freeze({
+        AUD: 1.5527, BRL: 5.7207, CAD: 1.4438, CHF: 0.86845, CNY: 6.7051, CZK: 22.869,
+        DKK: 6.9796, EUR: 0.93362, GBP: 0.78282, HKD: 7.8334, HUF: 341.41, IDR: 18447,
+        ILS: 3.3641, INR: 92.3, ISK: 127.35, JPY: 161.19, KRW: 1344.58, MXN: 19.8562,
+        MYR: 4.1825, NOK: 10.0457, NZD: 1.8739, PHP: 64.148, PLN: 4.1607, RON: 4.9941,
+        SEK: 10.583, SGD: 1.3017, THB: 34.035, TRY: 51.307, ZAR: 17.6791,
+      }),
+      date: "2026-12-17", fetchedAt: 0, source: "bundled snapshot",
     });
     let rateState = DEFAULT_RATES;
     const rateListeners = new Set();
+    let currencyCode = readStoredCurrency();
+    const currencyListeners = new Set();
     const BALANCE_REFRESH_MS = 60_000;
     const BALANCE_REQUEST_GAP_MS = 30_000;
     let balanceState = { status: "idle", wallets: [], bonusWallets: [], fetchedAt: 0, error: null };
     const balanceListeners = new Set();
     let balanceRefresher = null;
-    const FLASH = {
+    const CNY_FLASH = {
       offPeak: { cacheHit: 0.02, cacheMiss: 1, output: 4 },
       peak: { cacheHit: 0.04, cacheMiss: 2, output: 8 },
     };
-    const PRO = {
+    const CNY_PRO = {
       offPeak: { cacheHit: 0.15, cacheMiss: 4.5, output: 13.5 },
       peak: { cacheHit: 0.3, cacheMiss: 9, output: 27 },
     };
+    // Official English pricing page, USD per million tokens.
+    const USD_FLASH = {
+      offPeak: { cacheHit: 0.003, cacheMiss: 0.15, output: 0.6 },
+      peak: { cacheHit: 0.006, cacheMiss: 0.3, output: 1.2 },
+    };
+    const USD_PRO = {
+      offPeak: { cacheHit: 0.022, cacheMiss: 0.66, output: 1.98 },
+      peak: { cacheHit: 0.044, cacheMiss: 1.32, output: 3.96 },
+    };
+    const PRICES = {
+      USD: { flash: USD_FLASH, pro: USD_PRO },
+      CNY: { flash: CNY_FLASH, pro: CNY_PRO },
+    };
     const MODELS = {
-      "deepseek-flash": FLASH,
-      "deepseek-v4-flash": FLASH,
-      "deepseek-v4-flash-vision-exp": FLASH,
-      "deepseek-v4-pro": PRO,
-      "deepseek-v4-pro-0813": PRO,
+      "deepseek-flash": "flash",
+      "deepseek-v4-flash": "flash",
+      "deepseek-v4-flash-vision-exp": "flash",
+      "deepseek-v4-pro": "pro",
+      "deepseek-v4-pro-0813": "pro",
     };
     // Official Chinese mainland holiday rest dates (YYYY-MM-DD), as published
     // by the State Council for 2026 and 2027. DeepSeek's pricing footnote says
@@ -105,6 +165,20 @@ window.__ModuleLoader__.load({
       "[data-turn-tail]:has(.dsh-cost-meter) span:has(> span > button[aria-haspopup='dialog']) > span:last-child{display:none}",
       ".dsh-cost-meter__time{font-weight:400}",
       "[data-turn-tail]:has(.dsh-cost-meter) > div:last-child{opacity:1 !important;transition:none !important}",
+      ".dsh-cost-meter-currency{display:flex;flex-direction:column;gap:6px}",
+      ".dsh-cost-meter-currency__label{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:17px}",
+      ".dsh-cost-meter-currency__trigger{display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:5px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}",
+      ".dsh-cost-meter-currency__trigger:hover,.dsh-cost-meter-currency__trigger[aria-expanded='true']{background:var(--dsw-alias-interactive-bg-hover)}",
+      ".dsh-cost-meter-currency__flag{width:20px;height:15px;flex:none;border-radius:2px;object-fit:cover}",
+      ".dsh-cost-meter-currency__code{font-weight:600}",
+      ".dsh-cost-meter-currency__name{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary)}",
+      ".dsh-cost-meter-currency__chevron{color:var(--dsw-alias-label-tertiary)}",
+      ".dsh-cost-meter-currency__menu{display:flex;flex-direction:column;max-height:200px;overflow-y:auto;padding:3px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:var(--dsw-specific-menu)}",
+      ".dsh-cost-meter-currency__option{display:flex;align-items:center;gap:8px;width:100%;padding:5px 6px;border:0;border-radius:4px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;text-align:left;cursor:pointer}",
+      ".dsh-cost-meter-currency__option:hover,.dsh-cost-meter-currency__option--selected{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}",
+      ".dsh-cost-meter-currency__option-code{flex:none;width:32px;font-weight:600}",
+      ".dsh-cost-meter-currency__option-name{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+      ".dsh-cost-meter-currency__selected{color:var(--dsw-alias-label-primary)}",
       "@media (max-width:640px){.dsh-cost-meter{display:none}}",
       "@position-try --dsh-cost-meter-window{position-area:none;top:max(12px,var(--dsh-frame-overlay-top,12px));bottom:calc(anchor(top) + 8px);left:12px;right:12px;margin:0;align-self:safe end;justify-self:safe end}",
       "@position-try --dsh-cost-meter-opposite{top:calc(anchor(bottom) + 8px);bottom:12px;align-self:start}",
@@ -134,23 +208,28 @@ window.__ModuleLoader__.load({
       return (minutes >= 60 && minutes < 240) || (minutes >= 360 && minutes < 600);
     }
 
-    function priceTable(usage) {
+    function priceTable(usage, currency = "USD") {
       const routes = usage && Array.isArray(usage.routes) ? usage.routes : [];
       if (routes.length === 0) return null;
-      const tables = routes.map((r) => MODELS[r && r.model]);
-      if (tables.some((t) => t === undefined)) return null;
-      if (tables.some((t) => t !== tables[0])) return null;
-      return tables[0];
+      const models = routes.map((route) => MODELS[route && route.model]);
+      if (models.some((model) => model === undefined)) return null;
+      if (models.some((model) => model !== models[0])) return null;
+      const tables = PRICES[currency];
+      return tables && tables[models[0]] ? tables[models[0]] : null;
     }
 
     function makeRates(raw, source) {
-      if (!raw) return null;
-      const usdCny = Number(raw.usdCny);
-      const usdSgd = Number(raw.usdSgd);
-      if (!Number.isFinite(usdCny) || usdCny <= 0 || !Number.isFinite(usdSgd) || usdSgd <= 0) return null;
+      if (!raw || typeof raw.rates !== "object") return null;
+      const rates = {};
+      for (const currency of CURRENCIES) {
+        if (currency.code === "USD") continue;
+        const value = Number(raw.rates[currency.code]);
+        if (!Number.isFinite(value) || value <= 0) return null;
+        rates[currency.code] = value;
+      }
       return {
-        usdCny,
-        usdSgd,
+        base: "USD",
+        rates,
         date: typeof raw.date === "string" ? raw.date : "",
         fetchedAt: Number.isFinite(Number(raw.fetchedAt)) ? Number(raw.fetchedAt) : Date.now(),
         source: source || raw.source || "cached FX rates",
@@ -160,8 +239,7 @@ window.__ModuleLoader__.load({
     function parseFrankfurter(payload) {
       if (!payload || payload.base !== "USD" || !payload.rates) return null;
       return makeRates({
-        usdCny: payload.rates.CNY, usdSgd: payload.rates.SGD,
-        date: payload.date || "", fetchedAt: Date.now(),
+        rates: payload.rates, date: payload.date || "", fetchedAt: Date.now(),
       }, "Frankfurter (ECB)");
     }
 
@@ -172,6 +250,32 @@ window.__ModuleLoader__.load({
       } catch (error) {
         return null;
       }
+    }
+
+    function readStoredCurrency() {
+      try {
+        const stored = String(localStorage.getItem(CURRENCY_STORAGE_KEY) || "").toUpperCase();
+        return CURRENCY_BY_CODE[stored] ? stored : "USD";
+      } catch (error) {
+        return "USD";
+      }
+    }
+
+    function currencySnapshot() {
+      return currencyCode;
+    }
+
+    function subscribeCurrency(listener) {
+      currencyListeners.add(listener);
+      return () => currencyListeners.delete(listener);
+    }
+
+    function setCurrency(code) {
+      const next = CURRENCY_BY_CODE[String(code || "").toUpperCase()] ? String(code).toUpperCase() : "USD";
+      if (next === currencyCode) return;
+      currencyCode = next;
+      try { localStorage.setItem(CURRENCY_STORAGE_KEY, next); } catch (error) { /* storage is optional */ }
+      for (const listener of [...currencyListeners]) listener();
     }
 
     function ratesSnapshot() {
@@ -274,6 +378,68 @@ window.__ModuleLoader__.load({
         h("span", { className: "dsh-cost-meter-dialog__value" + (valueClass ? " " + valueClass : "") }, value));
     }
 
+    function CurrencyPicker() {
+      const selected = React.useSyncExternalStore(subscribeCurrency, currencySnapshot, currencySnapshot);
+      const [open, setOpen] = React.useState(false);
+      const rootRef = React.useRef(null);
+      const triggerRef = React.useRef(null);
+      React.useEffect(() => {
+        if (!open) return undefined;
+        const onKeyDown = (event) => {
+          if (event.key === "Escape") {
+            event.stopPropagation();
+            event.preventDefault();
+            setOpen(false);
+            if (triggerRef.current) triggerRef.current.focus();
+          }
+        };
+        const onPointerDown = (event) => {
+          if (!rootRef.current?.contains(event.target)) setOpen(false);
+        };
+        document.addEventListener("keydown", onKeyDown, true);
+        document.addEventListener("pointerdown", onPointerDown, true);
+        return () => {
+          document.removeEventListener("keydown", onKeyDown, true);
+          document.removeEventListener("pointerdown", onPointerDown, true);
+        };
+      }, [open]);
+      const meta = CURRENCY_BY_CODE[selected] || CURRENCY_BY_CODE.USD;
+      const flag = (entry) => h("img", {
+        className: "dsh-cost-meter-currency__flag",
+        src: "https://flagcdn.com/" + entry.flag + ".svg",
+        alt: "", width: 20, height: 15, loading: "lazy", draggable: false,
+      });
+      const choose = (code) => {
+        setCurrency(code);
+        setOpen(false);
+        if (triggerRef.current) triggerRef.current.focus();
+      };
+      return h("div", { className: "dsh-cost-meter-currency", ref: rootRef },
+        h("div", { className: "dsh-cost-meter-currency__label" }, "Display currency"),
+        h("button", {
+          ref: triggerRef,
+          type: "button",
+          className: "dsh-cost-meter-currency__trigger",
+          "aria-haspopup": "listbox",
+          "aria-expanded": open,
+          "aria-label": "Display currency: " + selected + " — " + meta.name,
+          onClick: () => setOpen(!open),
+        },
+        flag(meta),
+        h("span", { className: "dsh-cost-meter-currency__code" }, selected),
+        h("span", { className: "dsh-cost-meter-currency__name" }, meta.name),
+        h("span", { className: "dsh-cost-meter-currency__chevron", "aria-hidden": true }, open ? "▴" : "▾")),
+        open ? h("div", { className: "dsh-cost-meter-currency__menu", role: "listbox", "aria-label": "Select display currency" },
+          ...CURRENCIES.map((entry) => h("button", {
+            key: entry.code, type: "button", role: "option", "aria-selected": entry.code === selected,
+            className: "dsh-cost-meter-currency__option" + (entry.code === selected ? " dsh-cost-meter-currency__option--selected" : ""),
+            onClick: () => choose(entry.code),
+          }, flag(entry),
+          h("span", { className: "dsh-cost-meter-currency__option-code" }, entry.code),
+          h("span", { className: "dsh-cost-meter-currency__option-name" }, entry.name),
+          entry.code === selected ? h("span", { className: "dsh-cost-meter-currency__selected", "aria-hidden": true }, "✓") : null))) : null);
+    }
+
     function CostDetailsDialog(props) {
       const { when, result, windowText, panelRef, anchorName } = props;
       const fx = result.fx;
@@ -283,13 +449,17 @@ window.__ModuleLoader__.load({
       estimateRows.push(dialogRow("Reply time", new Date(when).toLocaleString("en-SG", {
         timeZone: "Asia/Singapore", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: true,
       }) + " SGT"));
-      const notes = [
-        fx.source + ": US$1 = ¥" + fx.usdCny + " = S$" + fx.usdSgd + " · rate date " + fx.date + ".",
-        fx.fetchedAt > 0
-          ? "FX fetched " + new Date(fx.fetchedAt).toLocaleString("en-SG", { timeZone: "Asia/Singapore", hour12: true }) + " SGT."
-          : "FX from bundled fallback snapshot.",
-        "Estimate uses public CNY list prices with the displayed window — not an invoice. Holiday calendar covers the 2026–2027 State Council rest dates.",
-      ];
+      const notes = [];
+      if (result.currency === "CNY") notes.push("Official DeepSeek CNY list price; no currency conversion applied.");
+      else if (result.currency === "USD") notes.push("Official DeepSeek USD list price; no currency conversion applied.");
+      else notes.push("Converted from the official DeepSeek USD price: 1 USD = " + result.fxRate + " " + result.currency
+        + " · " + fx.source + " · rate date " + fx.date + ".");
+      if (result.fxRate !== null && fx.fetchedAt > 0) {
+        notes.push("FX fetched " + new Date(fx.fetchedAt).toLocaleString("en-SG", { timeZone: "Asia/Singapore", hour12: true }) + " SGT.");
+      } else if (result.fxRate !== null) {
+        notes.push("FX from bundled fallback snapshot.");
+      }
+      notes.push("Estimate uses DeepSeek public list prices with the displayed window — not an invoice. USD and CNY are official price lists; other currencies are converted from USD. Holiday calendar covers the 2026–2027 State Council rest dates.");
       return h("div", {
         ref: panelRef,
         className: "dsh-cost-meter-dialog",
@@ -299,18 +469,26 @@ window.__ModuleLoader__.load({
       },
       h("div", { className: "dsh-cost-meter-dialog__title" },
         h("span", null, "Estimated cost"),
-        h("span", { className: "dsh-cost-meter-dialog__title-value" }, result.displayCny + " ≈ " + result.displaySgd)),
+        h("span", { className: "dsh-cost-meter-dialog__title-value" }, result.display)),
       h("div", { className: "dsh-cost-meter-dialog__rule", "aria-hidden": true }),
       h("div", { className: "dsh-cost-meter-dialog__rows" }, ...estimateRows),
       h("div", { className: "dsh-cost-meter-dialog__note" }, windowReason(when)),
       h("div", { className: "dsh-cost-meter-dialog__rule", "aria-hidden": true }),
-      h("div", { className: "dsh-cost-meter-dialog__note" }, ...notes.map((note, index) => h("div", { key: index }, note))));
+      h("div", { className: "dsh-cost-meter-dialog__note" }, ...notes.map((note, index) => h("div", { key: index }, note))),
+      h("div", { className: "dsh-cost-meter-dialog__rule", "aria-hidden": true }),
+      h(CurrencyPicker, null));
     }
 
     function formatAmount(symbol, value) {
       // One rule for both currencies: round to four decimal places, then drop
       // insignificant trailing zeros (and a bare decimal point).
       return symbol + value.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+    }
+
+    function formatMoney(currency, value) {
+      const meta = CURRENCY_BY_CODE[currency] || CURRENCY_BY_CODE.USD;
+      const amount = formatAmount("", value);
+      return meta.suffix ? amount + " " + meta.symbol : meta.symbol + amount;
     }
 
     function pad2(n) {
@@ -329,8 +507,10 @@ window.__ModuleLoader__.load({
       return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) + ", " + clock;
     }
 
-    function estimate(usage, when, fx = rateState) {
-      const table = priceTable(usage);
+    function estimate(usage, when, fx = rateState, currency = currencyCode) {
+      const code = CURRENCY_BY_CODE[currency] ? currency : "USD";
+      const priceCurrency = code === "CNY" ? "CNY" : "USD";
+      const table = priceTable(usage, priceCurrency);
       if (table === null || usage.cacheReadTokens === undefined) return null;
       const peak = isPeak(new Date(when));
       const rate = peak ? table.peak : table.offPeak;
@@ -338,49 +518,35 @@ window.__ModuleLoader__.load({
       const cacheWrite = usage.cacheWriteTokens || 0;
       // DeepSeek lists cache-hit and cache-miss input rates. A cache write is
       // prompt-side input, so it is priced at the cache-miss rate here.
-      const cny = ((usage.uncachedInputTokens + cacheWrite) * rate.cacheMiss
+      const baseAmount = ((usage.uncachedInputTokens + cacheWrite) * rate.cacheMiss
         + cacheRead * rate.cacheHit + usage.outputTokens * rate.output) / 1e6;
-      const sgdPerCny = fx.usdSgd / fx.usdCny;
-      const sgd = cny * sgdPerCny;
+      let fxRate = null;
+      let amount = baseAmount;
+      if (code !== "USD" && code !== "CNY") {
+        fxRate = Number(fx && fx.rates ? fx.rates[code] : NaN);
+        if (!Number.isFinite(fxRate) || fxRate <= 0) return null;
+        amount = baseAmount * fxRate;
+      }
       return {
         peak,
         window: peak ? "peak" : "off-peak",
-        cny,
-        sgd,
-        displayCny: formatAmount("¥", cny),
-        displaySgd: formatAmount("S$", sgd),
+        currency: code,
+        currencyName: CURRENCY_BY_CODE[code].name,
+        priceCurrency,
+        amount,
+        fxRate,
+        display: formatMoney(code, amount),
         rate,
         cacheRead,
         cacheWrite,
-        fx: { ...fx, sgdPerCny },
+        fx,
       };
-    }
-
-    function details(usage, when, result) {
-      const n = (v) => Number(v || 0).toLocaleString("en-US");
-      const r = result.rate;
-      const date = new Date(when);
-      return [
-        "Estimated with DeepSeek CNY list prices — " + (result.peak ? "Peak" : "Off-peak") + ".",
-        "Reply time: " + date.toLocaleString("en-SG", { timeZone: "Asia/Singapore", hour12: false }) + " SGT.",
-        "Window rule: " + windowReason(when),
-        "Uncached input: " + n(usage.uncachedInputTokens) + " tok × ¥" + r.cacheMiss + "/M",
-        "Cache read: " + n(result.cacheRead) + " tok × ¥" + r.cacheHit + "/M",
-        "Cache write: " + n(result.cacheWrite) + " tok × ¥" + r.cacheMiss + "/M",
-        "Output: " + n(usage.outputTokens) + " tok × ¥" + r.output + "/M",
-        "= ¥" + result.cny.toFixed(5) + " × " + result.fx.sgdPerCny.toFixed(8) + " SGD/CNY = " + result.displaySgd,
-        "FX (" + result.fx.source + "): US$1 = ¥" + result.fx.usdCny + " = S$" + result.fx.usdSgd + "; rate date " + result.fx.date + ".",
-        result.fx.fetchedAt > 0
-          ? "FX fetched: " + new Date(result.fx.fetchedAt).toLocaleString("en-SG", { timeZone: "Asia/Singapore", hour12: true }) + " SGT."
-          : "FX fetched: bundled fallback snapshot.",
-        "Chinese public-holiday rest dates for 2026–2027 (State Council schedules) are off-peak in full.",
-        "Not an invoice. The price table and annual holiday calendar are maintained manually.",
-      ].join("\n");
     }
 
     function CostMeter(props) {
       const fx = React.useSyncExternalStore(subscribeRates, ratesSnapshot, ratesSnapshot);
       const balance = React.useSyncExternalStore(subscribeBalance, balanceSnapshot, balanceSnapshot);
+      const currency = React.useSyncExternalStore(subscribeCurrency, currencySnapshot, currencySnapshot);
       const dialogId = React.useId();
       const [dialogOpen, setDialogOpen] = React.useState(false);
       const rootRef = React.useRef(null);
@@ -415,7 +581,7 @@ window.__ModuleLoader__.load({
       const usage = data.tokenUsage;
       if (!usage) return null;
       const when = data.closing.time;
-      const result = estimate(usage, when, fx);
+      const result = estimate(usage, when, fx, currency);
       if (result === null) return null;
       const t = props.t;
       const windowText = t(result.peak ? "peak" : "offPeak");
@@ -439,14 +605,14 @@ window.__ModuleLoader__.load({
         h("span", { className: "dsh-cost-meter__sep", "aria-hidden": true }, "·"),
         h("span", { className: "dsh-cost-meter__estimate" },
           "Est. ",
-          h("span", { className: "dsh-cost-meter__amount" }, result.displayCny + " ≈ " + result.displaySgd)));
+          h("span", { className: "dsh-cost-meter__amount" }, result.display)));
       const trigger = h("button", {
         type: "button",
         className: "dsh-cost-meter__trigger",
         "aria-haspopup": "dialog",
         "aria-expanded": dialogOpen,
         "aria-label": clock + ", " + windowText
-          + (balanceText ? ", " + balanceText : "") + ", estimated " + result.displayCny + " or " + result.displaySgd
+          + (balanceText ? ", " + balanceText : "") + ", estimated " + result.amount + " " + result.currency
           + ". Open cost details.",
         onClick: () => {
           if (!dialogOpen) void requestBalanceRefresh();
@@ -470,6 +636,7 @@ window.__ModuleLoader__.load({
       try {
         localStorage.removeItem("dsh-deepseek-cost-meter.debits.v1");
         localStorage.removeItem("dsh-deepseek-cost-meter.debits.v2");
+        localStorage.removeItem("dsh-deepseek-cost-meter.fx.v1");
       } catch (error) { /* storage optional */ }
       ctx.effect(() => ctx.locale.register(NS, DICT), "deepseek-cost-meter: locale");
       ctx.effect(() => {
@@ -537,8 +704,10 @@ window.__ModuleLoader__.load({
       inject: ["slots", "locale", "remote", "remote.account"],
       apply,
       __test: {
-        isPeak, estimate, formatAmount, formatClock12, priceTable, details, CostMeter, MODELS,
+        isPeak, estimate, formatAmount, formatMoney, formatClock12, priceTable, CostMeter, MODELS, PRICES,
         DEFAULT_RATES, parseFrankfurter, ratesSnapshot, subscribeRates, publishRates, makeRates,
+        CURRENCIES, CURRENCY_BY_CODE, currencySnapshot, subscribeCurrency, setCurrency,
+        CurrencyPicker,
         balanceSnapshot, subscribeBalance, publishBalance, balanceLabel, formatWalletBalance,
         CN_PUBLIC_HOLIDAYS,
         windowReason, CostDetailsDialog,
