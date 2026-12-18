@@ -533,18 +533,18 @@ window.__ModuleLoader__.load({
     function checkLabel(check) {
       if (!check) return null;
       if (check.status === "checking") {
-        return Number.isFinite(check.expectedCny) ? "Estimate " + checkEstimateText(check) + " · Checking deduction…" : "Checking deduction…";
+        return Number.isFinite(check.expectedCny) ? "Est. " + checkEstimateText(check) + " · ⏳" : "⏳";
       }
       if (!Number.isFinite(check.actualCny)) {
-        return Number.isFinite(check.expectedCny) ? "Estimate " + checkEstimateText(check) + " · Deduction not checked" : "Deduction not checked";
+        return Number.isFinite(check.expectedCny) ? "Est. " + checkEstimateText(check) + " · ?" : "?";
       }
       const actual = checkAmountText(check);
-      if (check.status === "match") return "Deducted " + actual + " ✓ matched to estimate";
+      if (check.status === "match") return "Deducted " + actual + " ✓";
       if (check.status === "mismatch") {
-        return "Deducted " + actual + " ≠ expected " + formatAmount("¥", check.expectedCny);
+        return "Deducted " + actual + " · ≠ Est. " + formatAmount("¥", check.expectedCny);
       }
-      if (check.status === "mixed") return "Deducted " + actual + " · window changed during turn";
-      return "Deduction not checked";
+      if (check.status === "mixed") return "Deducted " + actual + " · ⚠ window mixed";
+      return "?";
     }
 
     function checkEstimateText(check) {
@@ -561,17 +561,17 @@ window.__ModuleLoader__.load({
       const label = checkLabel(check);
       if (check.status === "checking" || check.status === "unavailable") {
         if (!Number.isFinite(check.expectedCny)) return [label];
-        return ["Estimate ", h("span", { className: "dsh-cost-meter__amount" }, checkEstimateText(check)),
-          check.status === "checking" ? " · Checking deduction…" : " · Deduction not checked"];
+        return ["Est. ", h("span", { className: "dsh-cost-meter__amount" }, checkEstimateText(check)),
+          check.status === "checking" ? " · ⏳" : " · ?"];
       }
       if (!Number.isFinite(check.actualCny)) return [label];
       const amount = h("span", { className: "dsh-cost-meter__amount" }, checkAmountText(check));
-      if (check.status === "match") return ["Deducted ", amount, " ✓ matched to estimate"];
+      if (check.status === "match") return ["Deducted ", amount, " ✓"];
       if (check.status === "mismatch") {
-        return ["Deducted ", amount, " ≠ expected ",
+        return ["Deducted ", amount, " · ≠ Est. ",
           h("span", { className: "dsh-cost-meter__amount" }, formatAmount("¥", check.expectedCny))];
       }
-      return ["Deducted ", amount, " · window changed during turn"];
+      return ["Deducted ", amount, " · ⚠ window mixed"];
     }
 
     function checkDetails(check) {
