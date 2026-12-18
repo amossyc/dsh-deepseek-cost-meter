@@ -27,10 +27,16 @@ window.__ModuleLoader__.load({
     let balanceState = { status: "idle", wallets: [], bonusWallets: [], fetchedAt: 0, error: null };
     const balanceListeners = new Set();
     let balanceRefresher = null;
-    const CHECK_STORAGE_KEY = "dsh-deepseek-cost-meter.debits.v1";
+    const CHECK_STORAGE_KEY = "dsh-deepseek-cost-meter.debits.v2";
+    const LEGACY_CHECK_STORAGE_KEY = "dsh-deepseek-cost-meter.debits.v1";
     const CHECK_POLL_MS = 1_200;
+    const CHECK_SLOW_POLL_MS = 5_000;
     const CHECK_SETTLE_MS = 3_600;
-    const CHECK_TIMEOUT_MS = 20_000;
+    // DeepSeek posts wallet debits in batches after a turn ends. The previous
+    // turn's final charge can arrive well over a minute after its close, so a
+    // few quiet seconds are not enough to call a difference final.
+    const CHECK_QUIET_MS = 45_000;
+    const CHECK_TIMEOUT_MS = 150_000;
     const CHECK_TOLERANCE_CNY = 0.000001;
     const BASELINE_MAX_AGE_MS = 5 * 60_000;
     let turnChecks = loadStoredTurnChecks();
@@ -92,9 +98,9 @@ window.__ModuleLoader__.load({
       ".dsh-cost-meter__window{font-weight:600}",
       ".dsh-cost-meter[data-window='off-peak'] .dsh-cost-meter__window{color:var(--dsw-alias-state-success-primary)}",
       ".dsh-cost-meter[data-window='peak'] .dsh-cost-meter__window{color:var(--dsw-alias-state-warn-primary)}",
-      ".dsh-cost-meter__cost{color:var(--dsw-static-blue-400)}",
       ".dsh-cost-meter__balance{font-weight:400}",
       ".dsh-cost-meter__check{font-weight:600}",
+      ".dsh-cost-meter__check .dsh-cost-meter__amount{color:var(--dsw-static-blue-400)}",
       ".dsh-cost-meter__check[data-check-status='match']{color:var(--dsw-alias-state-success-primary)}",
       ".dsh-cost-meter__check[data-check-status='mismatch'],.dsh-cost-meter__check[data-check-status='mixed']{color:var(--dsw-alias-state-warn-primary)}",
       "[data-turn-tail] span:has(> span > button[aria-haspopup='dialog']){display:contents}",
@@ -407,8 +413,11 @@ window.__ModuleLoader__.load({
 
     async function verifyTurnBalance(tracker, result, mixed, readBalance, isCancelled, timing = {}) {
       const pollMs = timing.pollMs || CHECK_POLL_MS;
+      const slowPollMs = timing.slowPollMs || CHECK_SLOW_POLL_MS;
       const settleMs = timing.settleMs || CHECK_SETTLE_MS;
+      const quietMs = timing.quietMs || timing.settleMs || CHECK_QUIET_MS;
       const timeoutMs = timing.timeoutMs || CHECK_TIMEOUT_MS;
+      const startedAt = Date.now();
       const deadline = Date.now() + timeoutMs;
       const hasBaseline = Boolean(tracker.baseline);
       let lastTotal = null;
@@ -433,14 +442,21 @@ window.__ModuleLoader__.load({
           lastTotal = after.totalCny;
           lastAfter = { ...after, fetchedAt: snapshot.fetchedAt };
           const observedDebit = hasBaseline ? tracker.baseline.totalCny - after.totalCny : null;
-          if (hasBaseline && observedDebit > 0 && now - stableSince >= settleMs) {
+          if (hasBaseline) {
             const assessment = assessBalanceDelta(result.cny, tracker.baseline, lastAfter, { mixed, concurrent: tracker.concurrent });
-            finalizeTurnCheck(tracker, {
-              ...assessment, after: lastAfter, afterAt: lastAfter.fetchedAt,
-            });
-            return;
+            // An exact match is safe to accept after a short confirmation. A
+            // difference is provisional until the longer quiet period: late
+            // charges can still be arriving from this or the previous turn.
+            if (!mixed && assessment.status === "match" && now - stableSince >= settleMs) {
+              finalizeTurnCheck(tracker, { ...assessment, after: lastAfter, afterAt: lastAfter.fetchedAt });
+              return;
+            }
+            if (now - stableSince >= quietMs) {
+              finalizeTurnCheck(tracker, { ...assessment, after: lastAfter, afterAt: lastAfter.fetchedAt });
+              return;
+            }
           }
-          if (!hasBaseline && now - stableSince >= settleMs) {
+          if (!hasBaseline && now - stableSince >= quietMs) {
             finalizeTurnCheck(tracker, {
               status: "unavailable", reason: tracker.baselineError || "no-before-balance",
               after: lastAfter, afterAt: lastAfter.fetchedAt,
@@ -452,7 +468,8 @@ window.__ModuleLoader__.load({
           stableSince = null;
         }
         if (now >= deadline) break;
-        await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, Math.max(1, deadline - Date.now()))));
+        const delay = now - startedAt < 15_000 ? pollMs : slowPollMs;
+        await new Promise((resolve) => setTimeout(resolve, Math.min(delay, Math.max(1, deadline - Date.now()))));
       }
       if (isCancelled() || tracker.finalized || tracker.concurrent) return;
       if (!hasBaseline) {
@@ -493,6 +510,7 @@ window.__ModuleLoader__.load({
         messageId, sessionId: String(sessionId), turn,
         status: "checking", reason: null,
         window: result.window, windowReason: windowReason(when),
+        sgdPerCny: result.fx.sgdPerCny,
         expectedCny: result.cny,
         actualCny: null, differenceCny: null, toleranceCny: CHECK_TOLERANCE_CNY,
         before: tracker.baseline, beforeAt: tracker.baseline ? tracker.baseline.fetchedAt : null,
@@ -515,12 +533,31 @@ window.__ModuleLoader__.load({
     function checkLabel(check) {
       if (!check) return null;
       if (check.status === "checking") return "Checking deduction…";
-      if (check.status === "match") return "Deducted " + formatAmount("¥", check.actualCny) + " ✓ matched to estimate";
+      if (!Number.isFinite(check.actualCny)) return "Deduction not checked";
+      const actual = checkAmountText(check);
+      if (check.status === "match") return "Deducted " + actual + " ✓ matched to estimate";
       if (check.status === "mismatch") {
-        return "Deducted " + formatAmount("¥", check.actualCny) + " ≠ expected " + formatAmount("¥", check.expectedCny);
+        return "Deducted " + actual + " ≠ expected " + formatAmount("¥", check.expectedCny);
       }
-      if (check.status === "mixed") return "Deducted " + formatAmount("¥", check.actualCny) + " · window changed during turn";
+      if (check.status === "mixed") return "Deducted " + actual + " · window changed during turn";
       return "Deduction not checked";
+    }
+
+    function checkAmountText(check) {
+      const sgdPerCny = Number.isFinite(check.sgdPerCny) ? check.sgdPerCny : rateState.usdSgd / rateState.usdCny;
+      return formatAmount("¥", check.actualCny) + " ≈ " + formatAmount("S$", check.actualCny * sgdPerCny);
+    }
+
+    function checkChildren(check) {
+      const label = checkLabel(check);
+      if (!Number.isFinite(check.actualCny) || check.status === "checking" || check.status === "unavailable") return [label];
+      const amount = h("span", { className: "dsh-cost-meter__amount" }, checkAmountText(check));
+      if (check.status === "match") return ["Deducted ", amount, " ✓ matched to estimate"];
+      if (check.status === "mismatch") {
+        return ["Deducted ", amount, " ≠ expected ",
+          h("span", { className: "dsh-cost-meter__amount" }, formatAmount("¥", check.expectedCny))];
+      }
+      return ["Deducted ", amount, " · window changed during turn"];
     }
 
     function checkDetails(check) {
@@ -537,7 +574,11 @@ window.__ModuleLoader__.load({
           + " (top-up " + formatExactCny(check.after.normalCny) + ", bonus " + formatExactCny(check.after.bonusCny)
           + ") at " + new Date(check.after.fetchedAt).toLocaleTimeString("en-SG", { timeZone: "Asia/Singapore", hour12: true }) + " SGT.");
       }
-      if (Number.isFinite(check.actualCny)) lines.push("Actual wallet deduction: " + formatExactCny(check.actualCny) + ".");
+      if (Number.isFinite(check.actualCny)) {
+        const sgdPerCny = Number.isFinite(check.sgdPerCny) ? check.sgdPerCny : rateState.usdSgd / rateState.usdCny;
+        lines.push("Actual wallet deduction: " + formatExactCny(check.actualCny)
+          + " (≈ " + formatExactCny(check.actualCny * sgdPerCny).replace("¥", "S$") + " at the displayed FX rate).");
+      }
       if (Number.isFinite(check.expectedCny)) {
         lines.push("Expected at displayed " + (check.window === "peak" ? "Peak" : "Off-peak") + " rates: " + formatExactCny(check.expectedCny) + ".");
       }
@@ -546,6 +587,7 @@ window.__ModuleLoader__.load({
           + "; match tolerance ±" + formatExactCny(CHECK_TOLERANCE_CNY) + ".");
       }
       if (check.reason) lines.push("Status reason: " + check.reason + ".");
+      if (check.status === "checking") lines.push("DeepSeek can post wallet debits in batches after a turn ends; waiting for the balance to go quiet before judging the difference.");
       if (check.mixedWindow) lines.push("This turn crossed a pricing-window boundary, so a single closing-time rate cannot be verified against the aggregate usage.");
       if (check.status === "mismatch") lines.push("Concurrent account activity, a promotional rate, or a price-table change can also cause a difference; this is not an official bill.");
       return lines.join("\n");
@@ -646,35 +688,38 @@ window.__ModuleLoader__.load({
       const checkText = checkLabel(check);
       const balanceText = balance.status === "ready" || balance.status === "stale"
         ? balanceLabel(balance.wallets, balance.bonusWallets) : null;
+      const children = [
+        h("span", { className: "dsh-cost-meter__time" }, clock),
+        h("span", { className: "dsh-cost-meter__sep", "aria-hidden": true }, "·"),
+        h("span", { className: "dsh-cost-meter__window" }, windowText),
+      ];
+      if (balanceText) {
+        children.push(
+          h("span", { className: "dsh-cost-meter__sep", "aria-hidden": true }, "·"),
+          h("span", {
+            className: "dsh-cost-meter__balance",
+            "data-balance-status": balance.status,
+            title: "DeepSeek account balance, fetched " + new Date(balance.fetchedAt).toLocaleTimeString("en-SG", { hour12: true }) + " SGT. Refreshes at most once a minute and after new replies.",
+          }, balanceText));
+      }
+      if (checkText) {
+        children.push(
+          h("span", { className: "dsh-cost-meter__sep", "aria-hidden": true }, "·"),
+          h("span", {
+            className: "dsh-cost-meter__check",
+            "data-check-status": check.status,
+            title: checkDetails(check),
+          }, ...checkChildren(check)));
+      }
       return h("span", {
         className: "dsh-cost-meter",
         "data-dsh-cost-meter": "",
         "data-window": result.window,
         title: tip + (check ? "\n\n" + checkDetails(check) : ""),
-        "aria-label": windowText + ", estimated " + result.displayCny + " or " + result.displaySgd
+        "aria-label": clock + ", " + windowText
           + (balanceText ? ", " + balanceText : "") + (checkText ? ", " + checkText : ""),
       },
-      h("span", { className: "dsh-cost-meter__window" }, windowText),
-      h("span", { className: "dsh-cost-meter__sep", "aria-hidden": true }, "·"),
-      h("span", { className: "dsh-cost-meter__cost" }, result.displayCny + " ≈ " + result.displaySgd),
-      h("span", { className: "dsh-cost-meter__sep", "aria-hidden": true }, "·"),
-      h("span", { className: "dsh-cost-meter__time" }, clock),
-      ...(balanceText ? [
-        h("span", { className: "dsh-cost-meter__sep", "aria-hidden": true }, "·"),
-        h("span", {
-          className: "dsh-cost-meter__balance",
-          "data-balance-status": balance.status,
-          title: "DeepSeek account balance, fetched " + new Date(balance.fetchedAt).toLocaleTimeString("en-SG", { hour12: true }) + " SGT. Refreshes at most once a minute and after new replies.",
-        }, balanceText),
-      ] : []),
-      ...(checkText ? [
-        h("span", { className: "dsh-cost-meter__sep", "aria-hidden": true }, "·"),
-        h("span", {
-          className: "dsh-cost-meter__check",
-          "data-check-status": check.status,
-          title: checkDetails(check),
-        }, checkText),
-      ] : []));
+      ...children);
     }
 
     function TurnMonitor(props) {
@@ -701,6 +746,7 @@ window.__ModuleLoader__.load({
     }
 
     function apply(ctx) {
+      try { localStorage.removeItem(LEGACY_CHECK_STORAGE_KEY); } catch (error) { /* storage optional */ }
       ctx.effect(() => ctx.locale.register(NS, DICT), "deepseek-cost-meter: locale");
       ctx.effect(() => {
         publishRates(readStoredRates() || DEFAULT_RATES);
@@ -793,7 +839,7 @@ window.__ModuleLoader__.load({
         walletTotals, assessBalanceDelta, windowReason, windowChangesDuringTurn,
         beginTrackedTurn, handleTurnClosed, verifyTurnBalance, finalizeTurnCheck,
         turnTrackers: activeTurnChecks, publishTurnCheck, getTurnCheck, subscribeTurnChecks,
-        turnChecksSnapshot, checkLabel, checkDetails, formatExactCny, formatSignedCny, TurnMonitor,
+        turnChecksSnapshot, checkLabel, checkAmountText, checkChildren, checkDetails, formatExactCny, formatSignedCny, TurnMonitor,
         CHECK_TOLERANCE_CNY, CHECK_STORAGE_KEY,
       },
     };

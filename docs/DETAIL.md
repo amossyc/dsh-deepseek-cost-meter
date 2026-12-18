@@ -1,6 +1,6 @@
 # DeepSeek cost meter
 
-Asks for no configuration. Each completed assistant reply shows the DeepSeek price window, an estimated yuan cost and its SGD conversion beside its built-in **Usage … tok** reading, followed by a 12-hour timestamp and the current account balance.
+Asks for no configuration. Each completed assistant reply shows, beside its built-in **Usage … tok** reading: the local 12-hour time, DeepSeek price window, current account balance, then one deduction block containing the observed CNY debit, its SGD equivalent and a sanity-check result. The original estimated CNY and SGD costs are in the hover tooltip.
 
 Example: `Usage 5.9M tok · Off-peak · ¥0.1593 ≈ S$0.0309 · 11:04 PM`.
 
@@ -52,13 +52,13 @@ The holiday calendar is a **manual constant** covering 2026–2027. The State Co
 
 The time follows the user's local clock in a 12-hour format with AM/PM. Today's replies show just the time; older replies include their date.
 
-Both currency amounts use the same display rule: round to four decimal places, then strip insignificant trailing zeros (and a bare decimal point). The Yuan and SGD readings are blue; the off-peak label is green and the peak label is amber.
+The deducted CNY and SGD figures use the same display rule: round to four decimal places, then strip insignificant trailing zeros (and a bare decimal point). Both amounts are blue; the off-peak label is green and the peak label is amber. The former inline estimated `CNY ≈ SGD` pair has moved to the tooltip only.
 
 All earlier assistant-reply footers carrying the cost meter stay visible without hovering. DSH hides non-latest action rows with a hover-only opacity rule; the plugin overrides only that visibility rule for rows with its meter.
 
 ## DeepSeek balance
 
-The far right of the footer shows the current signed-in DeepSeek balance from DSH's existing `remote.account.getBalance` service, e.g. `Balance ¥23.88`. Zero wallets in the other display currency are hidden; a positive bonus wallet is appended as `+ bonus ¥…`. The balance is requested on startup, when a reply mounts, and at most once a minute while DSH stays open. It follows DSH's own balance display rule: two decimal places, rounded down. If the account is signed out or the request fails, the reading is omitted until a later refresh succeeds.
+After the price window, the footer shows the current signed-in DeepSeek balance from DSH's existing `remote.account.getBalance` service, e.g. `Balance ¥23.88`. Zero wallets in the other display currency are hidden; a positive bonus wallet is appended as `+ bonus ¥…`. The balance is requested on startup, when a reply mounts, and at most once a minute while DSH stays open. It follows DSH's own balance display rule: two decimal places, rounded down. If the account is signed out or the request fails, the reading is omitted until a later refresh succeeds.
 
 ## Balance-delta sanity check
 
@@ -66,7 +66,7 @@ The check is meant to answer two questions for a completed turn: how much CNY le
 
 1. **Capture a baseline before the turn runs.** The plugin's latest successful CNY balance snapshot is frozen when the Chat timeline shows the latest turn as `open`. It must have been fetched before that turn's start timestamp and be no more than five minutes old. It includes both topped-up (`normal_wallets`) and granted (`bonus_wallets`) CNY balances. If no such pre-turn baseline exists — for example on an old loaded message or a reload during a turn — the check says it was not performed.
 2. **Detect the completed turn.** When the latest turn becomes `closed` and its final `turn-tail` has exact `tokenUsage`, the plugin computes the expected CNY cost with the same `estimate()` used by the footer. That means the check is tied to the displayed Peak/Off-peak label, completion time, rates and holiday calendar.
-3. **Read the settled wallet.** After closure it makes fresh `remote.account.getBalance` reads until the CNY total drops and then stays unchanged for 3.6 seconds, polling every 1.2 seconds and giving up after 20 seconds.
+3. **Read the settled wallet.** DeepSeek posts wallet debits in batches; the previous turn's final charge can arrive well over a minute after its close. After closure the plugin therefore reads `remote.account.getBalance` again. It polls every 1.2 seconds for the first 15 seconds, then every 5 seconds, up to 150 seconds. An exact match may finish after the total stays unchanged for 3.6 seconds. A difference is only final after the CNY total stays unchanged for **45 seconds**, so a partial debit is not declared a mismatch while more charges are still arriving.
 4. **Compare.**
 
 ```text
@@ -82,12 +82,12 @@ Results displayed in the reply footer:
 | Status | Footer text | Meaning |
 | --- | --- | --- |
 | `checking` | `Checking deduction…` | Waiting for the post-turn wallet read to settle |
-| `match` | `Deducted ¥… ✓ matched to estimate` | Actual CNY wallet decrease equals the expected displayed-window cost within tolerance |
-| `mismatch` | `Deducted ¥… ≠ expected ¥…` | A settled deduction was observed but differs from the estimate |
-| `mixed` | `Deducted ¥… · window changed during turn` | The actual debit was observed, but the turn's start-to-end interval crossed a Peak/Off-peak boundary; aggregated usage priced at one closing-time rate is not a reliable comparison |
-| `unavailable` | `Deduction not checked` | No trustworthy comparison: missing/stale pre-turn baseline, concurrent turn activity, balance rose, balance request failed, no debit appeared within 20 seconds, or balance had not settled |
+| `match` | `Deducted ¥… ≈ S$… ✓ matched to estimate` | Actual CNY wallet decrease equals the expected displayed-window cost within tolerance |
+| `mismatch` | `Deducted ¥… ≈ S$… ≠ expected ¥…` | A settled deduction was observed but differs from the estimate |
+| `mixed` | `Deducted ¥… ≈ S$… · window changed during turn` | The actual debit was observed, but the turn's start-to-end interval crossed a Peak/Off-peak boundary; aggregated usage priced at one closing-time rate is not a reliable comparison |
+| `unavailable` | `Deduction not checked` | No trustworthy comparison: missing/stale pre-turn baseline, concurrent turn activity, balance rose, balance request failed, no debit appeared within 150 seconds, or balance had not settled |
 
-The hover tooltip records the before/after total and wallet split, actual deduction, expected amount, signed difference, matching tolerance and the weekday/weekend/holiday reason for the displayed window. Match results are green and mismatch/mixed warnings amber. Final records persist in `localStorage` key `dsh-deepseek-cost-meter.debits.v1` (latest 100); a `checking` record is not persisted.
+The hover tooltip records the before/after total and wallet split, actual deduction and its SGD equivalent, expected amount, signed difference, matching tolerance and the weekday/weekend/holiday reason for the displayed window. Status words are green for match and amber for mismatch/mixed, while the currency amounts remain blue. Final records persist in `localStorage` key `dsh-deepseek-cost-meter.debits.v2` (latest 100); a `checking` record is not persisted. The obsolete v1 timing heuristic's saved results are discarded.
 
 This is a sanity check, not an audit. A `mismatch` can come from real concurrent API usage on the same account outside DSH, a promotional or changed DeepSeek price, or platform rounding larger than the tolerance. If another tracked turn is active during capture or settlement, or balance rises during the check, the plugin reports `unavailable` rather than attributing the delta.
 
@@ -98,3 +98,4 @@ This is a sanity check, not an audit. A `mismatch` can come from real concurrent
 - The public-holiday calendar covers the official Chinese mainland schedules for 2026–2027 only. Later years, or any ad-hoc change, need a manual update to the date set. Hong Kong, Macao and Taiwan holidays are not included.
 - The DeepSeek CNY price table is manual. The FX pair updates from Frankfurter, which publishes ECB reference rates once per working day; the displayed cross-rate is therefore an indicative estimate, not a tradable quote or invoice.
 - The balance check only covers turns whose opening was observed while the plugin was active and whose starting CNY balance was fresh. It cannot separate same-account activity outside this DSH session. A turn crossing a pricing boundary is reported as `mixed`, because DSH exposes aggregate turn usage rather than per-request cost.
+- DeepSeek posts wallet debits with a lag. The checker waits through a 45-second quiet period before finalizing a difference, but it cannot prove that an external or unusual delayed charge will never arrive later.

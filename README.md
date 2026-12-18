@@ -10,20 +10,20 @@ A local plugin for the [DeepSeek Harness](https://deepseek-harness.github.io/dee
 
 ![DSH reply footer showing Usage, Off-peak, CNY cost, SGD conversion, 12-hour time and account balance](docs/assets/after-cost-meter.png)
 
-Both screenshots are footer-only crops from a real local DSH session — no conversation, sidebar, or account screen is included. The second footer reads, in part, `Off-peak · ¥1.277 ≈ S$0.248 · 11:35 PM · Balance ¥22.89`.
+Both screenshots are footer-only crops from a real local DSH session — no conversation, sidebar, or account screen is included. They record an earlier layout before the deduction block was added; the current order is time → window → balance → deduction.
 
 ## What it shows
 
-For every completed assistant reply, to the right of the usual action icons and Usage reading:
+For every completed assistant reply, to the right of the usual action icons and Usage reading, the current footer order is:
 
+- **12-hour local time** at the left with AM/PM; older replies include the date
 - **Peak / Off-peak** price window, green for off-peak and amber for peak
-- **Estimated cost in Chinese yuan** at DeepSeek's official CNY list prices
-- **Estimated SGD conversion** (both currency amounts blue)
-- **12-hour local time** with AM/PM; older replies include the date
-- **Current DeepSeek account balance** at the far right, through DSH's signed-in account service
-- **Per-turn balance-delta sanity check** — after a new turn, the plugin compares the observed CNY wallet decrease with the cost implied by the displayed window and shows a match, a difference, or why it could not verify
+- **Current DeepSeek account balance** after the window, through DSH's signed-in account service
+- **One deduction block** at the end: `Deducted ¥… ≈ S$…` followed by a per-turn sanity result. It compares the observed CNY wallet decrease with the cost implied by the displayed window.
 
-Both currency amounts are rounded to four decimal places, then trailing zeros (and a bare decimal point) are removed. The balance follows DSH's own two-decimal display rule.
+Example: `11:35 PM · Off-peak · Balance ¥22.89 · Deducted ¥1.2769 ≈ S$0.2479 ✓ matched to estimate`.
+
+The deducted CNY and SGD figures are rounded to four decimal places, then trailing zeros (and a bare decimal point) are removed, and both are blue. The original list-price estimate in CNY and SGD now lives in the hover tooltip rather than taking space in the footer. The balance follows DSH's own two-decimal display rule.
 
 Earlier-reply footers that carry the meter stay visible without hovering. The plugin also shows a detailed price/token/FX breakdown in the footer's hover tooltip.
 
@@ -52,7 +52,13 @@ See [`docs/DETAIL.md`](docs/DETAIL.md) for formulas and the full list of limitat
 
 ## Balance-delta sanity check
 
-Before a new turn starts, the plugin keeps the last successful CNY balance read as its baseline. After the turn closes, it polls the wallet again until the CNY total decreases and stays unchanged for 3.6 seconds (maximum 20 seconds). It compares:
+Before a new turn starts, the plugin keeps the last successful CNY balance read as its baseline. After the turn closes, it polls the wallet again. DeepSeek can post debits in batches for more than a minute after a turn closes, so the checker distinguishes a provisional difference from a settled one:
+
+- an exact match is shown after the debit stays unchanged for 3.6 seconds;
+- a difference is only final after the CNY total stays unchanged for 45 seconds;
+- polling slows from 1.2 seconds to 5 seconds after 15 seconds, and gives up after 150 seconds.
+
+It compares:
 
 ```text
 observed deduction = CNY balance before − CNY balance after
@@ -60,9 +66,9 @@ expected cost      = DSH turn token buckets × the displayed Peak/Off-peak rates
 difference         = observed deduction − expected cost
 ```
 
-Both the topped-up and bonus CNY wallets are included. A match is within ±¥0.000001. The footer shows `Deducted ¥… ✓ matched to estimate` on a match, an amber warning when the amounts differ, or `Deduction not checked` when no reliable comparison is available. The hover tooltip shows the before/after wallet breakdown, actual deduction, expected cost, difference and the weekday/holiday reason for the window.
+Both the topped-up and bonus CNY wallets are included. A match is within ±¥0.000001. The footer shows `Deducted ¥… ≈ S$… ✓ matched to estimate` on a match, an amber warning when the amounts differ, or `Deduction not checked` when no reliable comparison is available. The hover tooltip shows the before/after wallet breakdown, actual deduction and its SGD equivalent, the original CNY/SGD estimate, difference, matching tolerance and the weekday/holiday reason for the window.
 
-The check is marked inconclusive if there was another active turn, the balance rose, no debit appeared within 20 seconds, the pre-turn baseline was missing or stale, or the turn crossed a pricing-window boundary. A difference is a sanity warning, not proof of overcharging: external API activity, promotional pricing or a changed price table can also explain it. Final check results (including the before/after CNY amounts) are kept in browser `localStorage` (`dsh-deepseek-cost-meter.debits.v1`, last 100); checks in progress are not persisted.
+The check is marked inconclusive if there was another active turn, the balance rose, no debit appeared within 150 seconds, the pre-turn baseline was missing or stale, or the turn crossed a pricing-window boundary. A difference is a sanity warning, not proof of overcharging: external API activity, promotional pricing or a changed price table can also explain it. Final check results (including the before/after CNY amounts) are kept in browser `localStorage` (`dsh-deepseek-cost-meter.debits.v2`, last 100); checks in progress are not persisted. Results from the earlier v1 timing heuristic are discarded.
 
 ## Privacy and network
 
@@ -80,7 +86,7 @@ node --check client.js
 node tests/cost.mjs
 ```
 
-The tests cover price-window boundaries (including UTC→Singapore time and all official 2026–2027 holiday rest dates), CNY and SGD arithmetic, formatting, the 12-hour clock, FX response parsing, rate-store notifications, balance formatting and the balance-delta match/mismatch/mixed/unavailable state machine. No dependencies are needed for development.
+The tests cover price-window boundaries (including UTC→Singapore time and all official 2026–2027 holiday rest dates), CNY and SGD arithmetic, footer order and blue currency spans, formatting, the 12-hour clock, FX response parsing, rate-store notifications, balance formatting and the balance-delta state machine including late-arriving partial charges. No dependencies are needed for development.
 
 ## License
 

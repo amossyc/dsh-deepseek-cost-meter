@@ -23,6 +23,9 @@ const reactStub = {
   useSyncExternalStore: (_subscribe, get) => get(),
   useEffect: () => {},
 }
+const treeText = (node) => typeof node === 'string' ? node
+  : Array.isArray(node) ? node.map(treeText).join('')
+    : node && node.children ? treeText(node.children) : ''
 const plugin = loaded.factory((name) => {
   assert.equal(name, 'react')
   return reactStub
@@ -97,7 +100,7 @@ const when = Date.parse('2026-12-18T15:04:00Z')
 const snapshot = { nodes: { values: () => [{ kind: 'turn-tail', data: { tokenUsage: usage, closing: { time: when, finalNode: { messageId: 'm1' } } } }] } }
 const tree = CostMeter({ messageId: 'm1', useChat: (selector) => selector(snapshot), t: (key) => (key === 'offPeak' ? 'Off-peak' : 'Peak') })
 assert.equal(tree.props['data-window'], 'off-peak')
-assert.equal(tree.children.map((c) => c.children.join('')).join(''), 'Off-peak·¥0.1593 ≈ S$0.0309·' + formatClock12(when))
+assert.equal(tree.children.map((c) => c.children.join('')).join(''), formatClock12(when) + '·Off-peak')
 
 const live = parseFrankfurter({ base: 'USD', date: '2026-12-18', rates: { CNY: 6.8, SGD: 1.34 } })
 assert.equal(live.usdCny, 6.8)
@@ -172,9 +175,9 @@ assert.equal(windowChangesDuringTurn({ end: { time: Date.parse('2026-12-18T10:01
 assert.equal(formatExactCny(0.15927084), '¥0.15927084')
 assert.equal(formatExactCny(1.5), '¥1.5')
 assert.equal(formatExactCny(-0.001), '-¥0.001')
-assert.equal(checkLabel({ status: 'match', actualCny: r.cny, expectedCny: r.cny }), 'Deducted ¥0.1593 ✓ matched to estimate')
-assert.equal(checkLabel({ status: 'mismatch', actualCny: 0.9, expectedCny: 1 }), 'Deducted ¥0.9 ≠ expected ¥1')
-assert.equal(checkLabel({ status: 'mixed', actualCny: r.cny }), 'Deducted ¥0.1593 · window changed during turn')
+assert.equal(checkLabel({ status: 'match', actualCny: r.cny, expectedCny: r.cny, sgdPerCny: 1.3017 / 6.7051 }), 'Deducted ¥0.1593 ≈ S$0.0309 ✓ matched to estimate')
+assert.equal(checkLabel({ status: 'mismatch', actualCny: 0.9, expectedCny: 1, sgdPerCny: 1.3017 / 6.7051 }), 'Deducted ¥0.9 ≈ S$0.1747 ≠ expected ¥1')
+assert.equal(checkLabel({ status: 'mixed', actualCny: r.cny, sgdPerCny: 1.3017 / 6.7051 }), 'Deducted ¥0.1593 ≈ S$0.0309 · window changed during turn')
 assert.equal(checkLabel({ status: 'unavailable' }), 'Deduction not checked')
 
 // End-to-end state transition: open turn -> baseline captured -> close with
@@ -208,6 +211,7 @@ assert.equal(settledCheck.window, 'off-peak')
 assert.equal(settledCheck.before.totalCny, 102.5)
 assert.ok(settledCheck.after.bonusCny < 2.5, 'deduction is observed from the bonus wallet too')
 assert.match(checkDetails(settledCheck), /Actual wallet deduction: ¥0\.15927084/)
+assert.match(checkDetails(settledCheck), /≈ S\$0\.03092017 at the displayed FX rate/)
 assert.match(checkDetails(settledCheck), /Expected at displayed Off-peak rates: ¥0\.15927084/)
 assert.match(checkDetails(settledCheck), /Window rule: Off-peak/)
 assert.match(checkDetails(settledCheck), /Difference \(actual − expected\): ¥0; match tolerance ±¥0\.000001/)
@@ -230,9 +234,51 @@ assert.equal(noBaselineRecord.reason, 'missed-turn-start')
 assert.equal(noBaselineRecord.after.totalCny, afterBonus.totalCny)
 assert.equal(turnTrackers.has(noBaselineTracker.key), false)
 
+// Charges can post in several batches after close. A partial debit that does
+// not yet equal the estimate must not be declared a mismatch prematurely.
+turnTrackers.clear()
+const slowStart = trackStart + 10_000
+publishBalance({ status: 'ready', wallets: [{ currency: 'CNY', balance: '50.00000000' }], bonusWallets: [], fetchedAt: trackStart, error: null })
+beginTrackedTurn('sess-slow', { turn: 9, status: 'open', start: { time: slowStart } })
+const slowTracker = turnTrackers.get('sess-slow:9')
+handleTurnClosed('sess-slow', { turn: 9, status: 'closed', start: { time: slowStart }, end: { time: slowStart + 1000 } },
+  { turn: 9, tokenUsage: usage, closing: { time: when, finalNode: { messageId: 'm-slow' } } })
+const slowReadStart = Date.now()
+let slowReads = 0
+const slowRead = async () => {
+  slowReads += 1
+  const partial = Date.now() - slowReadStart < 40
+  const total = 50 - r.cny * (partial ? 0.25 : 1)
+  return { status: 'ready', wallets: [{ currency: 'CNY', balance: total.toFixed(8) }], bonusWallets: [], fetchedAt: Date.now(), error: null }
+}
+await verifyTurnBalance(slowTracker, r, false, slowRead, () => false, { pollMs: 5, settleMs: 15, quietMs: 80, timeoutMs: 1000 })
+const slowCheck = getTurnCheck('m-slow')
+assert.equal(slowCheck.status, 'match', 'late batches must be allowed to reconcile before a verdict')
+assert.ok(slowReads >= 3)
+assert.ok(Date.now() - slowReadStart >= 40)
+
+// A genuine difference is only final after the longer quiet window.
+turnTrackers.clear()
+publishBalance({ status: 'ready', wallets: [{ currency: 'CNY', balance: '50.00000000' }], bonusWallets: [], fetchedAt: trackStart, error: null })
+beginTrackedTurn('sess-diff', { turn: 10, status: 'open', start: { time: slowStart } })
+const diffTracker = turnTrackers.get('sess-diff:10')
+handleTurnClosed('sess-diff', { turn: 10, status: 'closed', start: { time: slowStart }, end: { time: slowStart + 1000 } },
+  { turn: 10, tokenUsage: usage, closing: { time: when, finalNode: { messageId: 'm-diff' } } })
+const diffReadStart = Date.now()
+await verifyTurnBalance(diffTracker, r, false, async () => ({
+  status: 'ready', wallets: [{ currency: 'CNY', balance: (50 - r.cny - 0.05).toFixed(8) }], bonusWallets: [], fetchedAt: Date.now(), error: null,
+}), () => false, { pollMs: 5, settleMs: 15, quietMs: 60, timeoutMs: 1000 })
+const diffCheck = getTurnCheck('m-diff')
+assert.equal(diffCheck.status, 'mismatch')
+assert.ok(Date.now() - diffReadStart >= 60, 'a mismatch must wait for the quiet period')
+assert.ok(Math.abs(diffCheck.differenceCny - 0.05) < 0.0000001)
+
 const checkSnapshot = { nodes: { values: () => [{ kind: 'turn-tail', data: { turn: 7, tokenUsage: usage, closing: { time: when, finalNode: { messageId: 'm-check' } } } }] } }
 const treeWithCheck = CostMeter({ messageId: 'm-check', useChat: (selector) => selector(checkSnapshot), t: (key) => (key === 'offPeak' ? 'Off-peak' : 'Peak') })
 assert.match(treeWithCheck.props.title, /Balance sanity check — MATCH/)
-const treeWithCheckText = treeWithCheck.children.map((c) => c.children.join('')).join('')
-assert.ok(treeWithCheckText.endsWith('·Deducted ¥0.1593 ✓ matched to estimate'))
+const treeWithCheckText = treeText(treeWithCheck)
+assert.equal(treeWithCheckText, formatClock12(when) + '·Off-peak·Balance ¥50.00·Deducted ¥0.1593 ≈ S$0.0309 ✓ matched to estimate')
+const checkNode = treeWithCheck.children.find((child) => child.props && child.props.className === 'dsh-cost-meter__check')
+assert.equal(treeText(checkNode), 'Deducted ¥0.1593 ≈ S$0.0309 ✓ matched to estimate')
+assert.equal(checkNode.children.filter((part) => typeof part !== 'string').every((part) => part.props.className === 'dsh-cost-meter__amount'), true)
 console.log('DeepSeek cost meter: pricing, holiday, FX, balance and reconciliation tests passed; turn-25 example', r.displayCny, r.displaySgd, r.window)
