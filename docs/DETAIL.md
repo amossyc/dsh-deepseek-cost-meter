@@ -77,15 +77,17 @@ differenceCny = actualCny − expectedCny
 
 `totalCny` is the sum of the CNY entries in both `normal_wallets` and `bonus_wallets`. A result matches when `|differenceCny| <= ¥0.000001` (one millionth of a yuan). The observed debit is read from the DeepSeek wallet itself; the expected amount is the public-list estimate, not an official invoice line.
 
+While settlement is in progress, and when a check is unavailable, the footer shows `Estimate ¥… ≈ S$…` using the same four-decimal display rule and blue amount colour. This is the token-based list-price calculation from `estimate()` (including the Peak/Off-peak window, selected model and completed-turn usage). It is labelled as an estimate, never as an observed deduction. Once a check completes, the final `Deducted ¥… ≈ S$…` block replaces it.
+
 Results displayed in the reply footer:
 
 | Status | Footer text | Meaning |
 | --- | --- | --- |
-| `checking` | `Checking deduction…` | Waiting for the post-turn wallet read to settle |
+| `checking` | `Estimate ¥… ≈ S$… · Checking deduction…` | Rough token-based cost is visible while waiting for the post-turn wallet read to settle |
 | `match` | `Deducted ¥… ≈ S$… ✓ matched to estimate` | Actual CNY wallet decrease equals the expected displayed-window cost within tolerance |
 | `mismatch` | `Deducted ¥… ≈ S$… ≠ expected ¥…` | A settled deduction was observed but differs from the estimate |
 | `mixed` | `Deducted ¥… ≈ S$… · window changed during turn` | The actual debit was observed, but the turn's start-to-end interval crossed a Peak/Off-peak boundary; aggregated usage priced at one closing-time rate is not a reliable comparison |
-| `unavailable` | `Deduction not checked` | No trustworthy comparison: missing/stale pre-turn baseline, concurrent turn activity, balance rose, balance request failed, no debit appeared within 150 seconds, or balance had not settled |
+| `unavailable` | `Estimate ¥… ≈ S$… · Deduction not checked` | Rough token-based cost is shown, but there is no trustworthy comparison: missing/stale pre-turn baseline, concurrent turn activity, balance rose, balance request failed, no debit appeared within 150 seconds, or balance had not settled |
 
 The hover tooltip records the before/after total and wallet split, actual deduction and its SGD equivalent, expected amount, signed difference, matching tolerance and the weekday/weekend/holiday reason for the displayed window. Status words are green for match and amber for mismatch/mixed, while the currency amounts remain blue. Final records persist in `localStorage` key `dsh-deepseek-cost-meter.debits.v2` (latest 100); a `checking` record is not persisted. The obsolete v1 timing heuristic's saved results are discarded.
 

@@ -37,7 +37,7 @@ const {
   CN_PUBLIC_HOLIDAYS,
   walletTotals, assessBalanceDelta, windowReason, windowChangesDuringTurn,
   beginTrackedTurn, handleTurnClosed, verifyTurnBalance, turnTrackers,
-  publishTurnCheck, getTurnCheck, checkLabel, checkDetails, formatExactCny,
+  publishTurnCheck, getTurnCheck, checkLabel, checkChildren, checkDetails, formatExactCny,
   CHECK_TOLERANCE_CNY,
 } = plugin.__test
 const peak = (s) => isPeak(new Date(s))
@@ -179,6 +179,11 @@ assert.equal(checkLabel({ status: 'match', actualCny: r.cny, expectedCny: r.cny,
 assert.equal(checkLabel({ status: 'mismatch', actualCny: 0.9, expectedCny: 1, sgdPerCny: 1.3017 / 6.7051 }), 'Deducted ¥0.9 ≈ S$0.1747 ≠ expected ¥1')
 assert.equal(checkLabel({ status: 'mixed', actualCny: r.cny, sgdPerCny: 1.3017 / 6.7051 }), 'Deducted ¥0.1593 ≈ S$0.0309 · window changed during turn')
 assert.equal(checkLabel({ status: 'unavailable' }), 'Deduction not checked')
+assert.equal(checkLabel({ status: 'checking', expectedCny: r.cny, sgdPerCny: 1.3017 / 6.7051 }), 'Estimate ¥0.1593 ≈ S$0.0309 · Checking deduction…')
+assert.equal(checkLabel({ status: 'unavailable', expectedCny: r.cny, sgdPerCny: 1.3017 / 6.7051 }), 'Estimate ¥0.1593 ≈ S$0.0309 · Deduction not checked')
+const checkingChildren = checkChildren({ status: 'checking', expectedCny: r.cny, sgdPerCny: 1.3017 / 6.7051 })
+assert.equal(checkingChildren.map((part) => typeof part === 'string' ? part : part.children.join('')).join(''), 'Estimate ¥0.1593 ≈ S$0.0309 · Checking deduction…')
+assert.equal(checkingChildren.find((part) => typeof part !== 'string').props.className, 'dsh-cost-meter__amount')
 
 // End-to-end state transition: open turn -> baseline captured -> close with
 // final usage -> polling returns a settled wallet decrease -> MATCH.

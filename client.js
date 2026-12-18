@@ -532,8 +532,12 @@ window.__ModuleLoader__.load({
 
     function checkLabel(check) {
       if (!check) return null;
-      if (check.status === "checking") return "Checking deduction…";
-      if (!Number.isFinite(check.actualCny)) return "Deduction not checked";
+      if (check.status === "checking") {
+        return Number.isFinite(check.expectedCny) ? "Estimate " + checkEstimateText(check) + " · Checking deduction…" : "Checking deduction…";
+      }
+      if (!Number.isFinite(check.actualCny)) {
+        return Number.isFinite(check.expectedCny) ? "Estimate " + checkEstimateText(check) + " · Deduction not checked" : "Deduction not checked";
+      }
       const actual = checkAmountText(check);
       if (check.status === "match") return "Deducted " + actual + " ✓ matched to estimate";
       if (check.status === "mismatch") {
@@ -543,6 +547,11 @@ window.__ModuleLoader__.load({
       return "Deduction not checked";
     }
 
+    function checkEstimateText(check) {
+      const sgdPerCny = Number.isFinite(check.sgdPerCny) ? check.sgdPerCny : rateState.usdSgd / rateState.usdCny;
+      return formatAmount("¥", check.expectedCny) + " ≈ " + formatAmount("S$", check.expectedCny * sgdPerCny);
+    }
+
     function checkAmountText(check) {
       const sgdPerCny = Number.isFinite(check.sgdPerCny) ? check.sgdPerCny : rateState.usdSgd / rateState.usdCny;
       return formatAmount("¥", check.actualCny) + " ≈ " + formatAmount("S$", check.actualCny * sgdPerCny);
@@ -550,7 +559,12 @@ window.__ModuleLoader__.load({
 
     function checkChildren(check) {
       const label = checkLabel(check);
-      if (!Number.isFinite(check.actualCny) || check.status === "checking" || check.status === "unavailable") return [label];
+      if (check.status === "checking" || check.status === "unavailable") {
+        if (!Number.isFinite(check.expectedCny)) return [label];
+        return ["Estimate ", h("span", { className: "dsh-cost-meter__amount" }, checkEstimateText(check)),
+          check.status === "checking" ? " · Checking deduction…" : " · Deduction not checked"];
+      }
+      if (!Number.isFinite(check.actualCny)) return [label];
       const amount = h("span", { className: "dsh-cost-meter__amount" }, checkAmountText(check));
       if (check.status === "match") return ["Deducted ", amount, " ✓ matched to estimate"];
       if (check.status === "mismatch") {

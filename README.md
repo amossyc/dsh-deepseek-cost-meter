@@ -66,6 +66,8 @@ expected cost      = DSH turn token buckets × the displayed Peak/Off-peak rates
 difference         = observed deduction − expected cost
 ```
 
+While the deduction is still settling, or when no trustworthy check is possible, the footer still shows the list-price estimate in both currencies: `Estimate ¥0.0117 ≈ S$0.0023 · Checking deduction…` (or `· Deduction not checked`). These amounts are blue like the final deduction figures. The estimate is replaced by the observed wallet deduction once a check completes.
+
 Both the topped-up and bonus CNY wallets are included. A match is within ±¥0.000001. The footer shows `Deducted ¥… ≈ S$… ✓ matched to estimate` on a match, an amber warning when the amounts differ, or `Deduction not checked` when no reliable comparison is available. The hover tooltip shows the before/after wallet breakdown, actual deduction and its SGD equivalent, the original CNY/SGD estimate, difference, matching tolerance and the weekday/holiday reason for the window.
 
 The check is marked inconclusive if there was another active turn, the balance rose, no debit appeared within 150 seconds, the pre-turn baseline was missing or stale, or the turn crossed a pricing-window boundary. A difference is a sanity warning, not proof of overcharging: external API activity, promotional pricing or a changed price table can also explain it. Final check results (including the before/after CNY amounts) are kept in browser `localStorage` (`dsh-deepseek-cost-meter.debits.v2`, last 100); checks in progress are not persisted. Results from the earlier v1 timing heuristic are discarded.
