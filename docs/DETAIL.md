@@ -1,6 +1,6 @@
 # DeepSeek cost meter
 
-Asks for no configuration. USD is the default display currency. Each completed assistant reply shows, beside its built-in **Usage … tok** reading: local 12-hour time, DeepSeek price window, current account balance in its native wallet currency, the yuan estimate always, and the selected display currency when it is not CNY.
+Asks for no configuration. USD is the default display currency. Each completed assistant reply shows, beside its built-in **Usage … tok** reading: local 12-hour time, DeepSeek price window, the account balance captured when the reply completed in its native wallet currency, the yuan estimate always, and the selected display currency when it is not CNY.
 
 ```text
 12:34 AM Off-peak · Balance ¥18.26 · Est. ¥0.1593 ≈ US$0.0239
@@ -88,11 +88,17 @@ The dialog shows only plugin-specific information:
 
 The dropdown uses buttons with `role="option"` inside a `role="listbox"`; Escape closes the dropdown before the dialog. It does not duplicate DSH's model/cache/token rows. The dropdown opens in flow inside the scrollable dialog so it is not clipped.
 
-## DeepSeek balance
+## DeepSeek balance history and live reading
 
-The footer shows the current signed-in DeepSeek balance from DSH's existing `remote.account.getBalance` service, in its native wallet currency. Zero wallets in other currencies are hidden; a positive bonus wallet is appended as `+ bonus …`. The balance is read on startup, when a reply mounts (throttled), when the details dialog opens, and about once a minute. It uses DSH's own two-decimal display rule. If signed out or the request fails, the reading is omitted until a later refresh succeeds.
+The Client still polls DSH's signed-in `remote.account.getBalance` service for the **Current balance**: on startup, when a reply mounts (throttled), when the dialog opens, and about once a minute. Its live state remains in memory. Zero wallets in other currencies are hidden; a positive bonus wallet is appended as `+ bonus …`. It uses DSH's own two-decimal display rule in the native wallet currency, not converted to the estimate currency.
 
-The balance is displayed as native wallet currency, not converted to the selected estimate currency. There is no balance-delta sanity check or per-turn debit verification; DeepSeek's batched balance updates do not support reliable attribution.
+The footer no longer reads that mutable live state. When a new reply completes — the turn has a closing timestamp, final message id and token usage — the Client forces a balance read and saves the raw normal/bonus wallet entries plus `replyAt` and `capturedAt` into the browser profile's localStorage. The record is keyed by message ID. Only replies whose completion time is after the Client module loaded and within two minutes are eligible, so opening old history does not relabel today's balance as historical.
+
+Snapshots live under localStorage key `dsh-deepseek-cost-meter.balance-snapshots.v1` as `{version: 1, snapshots: [...]}` in the same Electron profile as the saved display currency. The plugin stays dependency-free and client-only; its host entry does nothing. Writes validate the record, preserve any existing snapshot for the same message ID and persist the full array before publishing the new footer state. Reads filter malformed entries. Invalid writes fail without replacing an existing record.
+
+The footer renders the saved record whenever present. Missing legacy records display *Balance not recorded*; pending records display *Balance snapshot…*, loading history *Balance loading…*, and store/route failure *Balance unavailable* in muted italic. Existing history cannot be backfilled accurately because the upstream API exposes only the current balance. The details dialog shows **Balance at reply completion** and **Current balance** as separate rows.
+
+A snapshot is only the observed wallet reading when the footer first appeared — not verified per-turn usage or a debit confirmation. DeepSeek may post charges later in batches. There is still no balance-delta sanity check or per-turn debit verification; that inference was removed because batched wallet updates make it unreliable.
 
 ## Limitations
 
@@ -102,3 +108,4 @@ The balance is displayed as native wallet currency, not converted to the selecte
 - FX coverage is limited to Frankfurter's 30 currencies. FX refresh happens at most daily and uses ECB reference rates.
 - Holiday coverage is limited to official mainland 2026–2027 schedules; other Chinese regions and later years need manual updates.
 - Price tables are manual. No model tokens are consumed by the plugin's arithmetic or network lookups.
+- Balance snapshots begin only after version 1.11.0 is loaded and a reply completes. Pre-existing replies remain *Balance not recorded*. Snapshots are local only and remain until the store file is manually removed.

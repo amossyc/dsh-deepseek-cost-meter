@@ -1,6 +1,6 @@
 # DeepSeek cost meter for DSH
 
-A local plugin for the [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harness/en/guide/quickstart) Web UI. It adds an estimated DeepSeek API cost — always showing the yuan amount plus a display currency of your choice — the price window, and the current account balance to each completed reply's footer.
+A local plugin for the [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harness/en/guide/quickstart) Web UI. It adds an estimated DeepSeek API cost — always showing the yuan amount plus a display currency of your choice — the price window, and the account balance observed when each reply completed.
 
 **Before — stock DSH footer**
 
@@ -21,12 +21,20 @@ To the right of the usual action icons and Usage reading, the footer shows:
 ```
 
 - **12-hour local time + Peak / Off-peak window** in one closer cluster, with no dot between them. Both use the state colour: green for Off-peak, amber for Peak.
-- **Current DeepSeek account balance** in its native wallet currency, refreshed from DSH's signed-in account service on startup, when the dialog opens, and about once a minute. Changing the cost display currency does not relabel the actual wallet balance.
+- **DeepSeek account balance at reply completion** in its native wallet currency, frozen to that reply. Scrolling back shows the balance observed then, not today's balance. Changing the cost display currency does not relabel the actual wallet balance.
 - **Estimated cost** always showing **CNY first**, then the selected display currency when it is not CNY; **USD is the default**.
 
 All displayed cost amounts are rounded to four decimal places, then trailing zeros and a bare decimal point are removed. The currency amounts in the footer are blue. Earlier-reply footers carrying the meter stay visible without hovering.
 
-Click anywhere on the meter to open a DSH-style details dialog above it. It shows the selected-currency estimate, price window, reply time, the weekday/holiday reason for the window, FX details and a **Display currency** selector at the bottom. Click again, click outside, or press Escape to close. It deliberately does not repeat the model, cache-hit or token-bucket rows from DSH's own Usage button, and there is no balance-delta sanity check.
+Click anywhere on the meter to open a DSH-style details dialog above it. It shows the selected-currency estimate, price window, reply time, **Balance at reply completion**, the separate **Current balance**, weekday/holiday reason, FX details and a **Display currency** selector at the bottom. Click again, click outside, or press Escape to close. It deliberately does not repeat the model, cache-hit or token-bucket rows from DSH's own Usage button, and there is no balance-delta sanity check.
+
+## Balance history
+
+- When a new reply completes, the plugin fetches the balance once and saves the raw wallet and bonus amounts with `replyAt` and `capturedAt` timestamps against that reply's message ID.
+- The saved record is immutable: later polling and later replies never overwrite it. The footer renders that snapshot.
+- Snapshots are stored locally in the DSH Electron profile's browser localStorage under `dsh-deepseek-cost-meter.balance-snapshots.v1`, alongside the saved currency choice, so they survive DSH restarts and plugin reloads. Clearing the app's site data removes them.
+- **Replies completed before this feature have no snapshot.** They show *Balance not recorded* instead of borrowing the current balance. Existing history cannot be reconstructed accurately because the balance API only returns the current balance.
+- A snapshot is an observation when the reply completed, **not proof of that turn's debit**. DeepSeek posts charges in batches; the live balance is shown separately as *Current balance* in the dialog.
 
 ## Currencies
 
@@ -66,13 +74,13 @@ See [`docs/DETAIL.md`](docs/DETAIL.md) for formulas, sources and limitations.
 
 ## Privacy and network
 
-The plugin is client-side and makes no additional model calls.
+The plugin makes no additional model calls. It is a local client-side plugin; snapshots never leave this PC or enter the model context.
 
 - A CORS-enabled `GET` to `api.frankfurter.dev` fetches exchange rates (one request per startup/day, not per currency).
-- DSH's own `remote.account.getBalance` supplies the current wallet balance.
+- DSH's own `remote.account.getBalance` supplies the live wallet balance. New reply completions save a local snapshot as described above.
 - Flag images load from `flagcdn.com` only when the details dialog is open.
 - No API key is requested or stored. Account credentials remain inside DSH.
-- The selected currency and FX rates are cached in localStorage. Balance values are held in memory and are not persisted.
+- The selected currency, FX rates and per-reply wallet snapshots are stored in localStorage. Live balance polling remains in memory.
 - Old `dsh-deepseek-cost-meter.debits.v1`, `.v2` and `fx.v1` localStorage records are removed on load.
 
 ## Development
@@ -82,7 +90,7 @@ node --check client.js
 node tests/cost.mjs
 ```
 
-The tests cover the 30-currency list and default USD, official USD and CNY price tables, USD-based conversion to EUR/SGD/JPY, formatting and symbols, price-window boundaries and all 2026–2027 official holiday dates, FX parsing, reactive currency switching, footer layout and the dialog/picker content. No dependencies are needed.
+The tests cover currency/pricing/FX, formatting, holidays, footer and dialog rendering, frozen snapshots versus live balance, immutable snapshot writes, rejected invalid snapshots and persistence across a fresh client module reload. No dependencies are needed.
 
 ## License
 

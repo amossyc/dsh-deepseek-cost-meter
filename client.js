@@ -19,6 +19,9 @@ window.__ModuleLoader__.load({
     const RATE_URL = "https://api.frankfurter.dev/v1/latest?base=USD";
     const RATE_STORAGE_KEY = "dsh-deepseek-cost-meter.fx.v2";
     const CURRENCY_STORAGE_KEY = "dsh-deepseek-cost-meter.currency.v1";
+    const SNAPSHOT_STORAGE_KEY = "dsh-deepseek-cost-meter.balance-snapshots.v1";
+    const CAPTURE_WINDOW_MS = 2 * 60 * 1000;
+    const CAPTURE_EPOCH = Date.now();
     // All currencies currently published by Frankfurter/ECB (30 including USD).
     // Flags are a representative country/region for the currency, not a claim
     // that the currency belongs to only one country.
@@ -146,6 +149,7 @@ window.__ModuleLoader__.load({
       ".dsh-cost-meter[data-window='off-peak'] .dsh-cost-meter__when{color:var(--dsw-alias-state-success-primary)}",
       ".dsh-cost-meter[data-window='peak'] .dsh-cost-meter__when{color:var(--dsw-alias-state-warn-primary)}",
       ".dsh-cost-meter__balance{font-weight:400}",
+      ".dsh-cost-meter__balance--unrecorded{color:var(--dsw-alias-label-tertiary);font-style:italic}",
       ".dsh-cost-meter__estimate{font-weight:400}",
       ".dsh-cost-meter__amount{color:var(--dsw-static-blue-400)}",
       ".dsh-cost-meter-dialog{position:fixed;z-index:1100;box-sizing:border-box;width:max-content;min-width:min(360px,calc(100vw - 24px));max-width:min(470px,calc(100vw - 24px));padding:16px;border:0;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);cursor:default;max-height:calc(100dvh - 12px - max(12px,var(--dsh-frame-overlay-top,12px)));overflow-x:hidden;overflow-y:auto;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);position-area:none;top:max(12px,var(--dsh-frame-overlay-top,12px));bottom:calc(anchor(top) + 8px);left:anchor(left);right:12px;position-try-fallbacks:--dsh-cost-meter-window,--dsh-cost-meter-opposite,--dsh-cost-meter-wide-opposite,--dsh-cost-meter-tall,--dsh-cost-meter-viewport;align-self:end;justify-self:start;height:fit-content;min-height:0;margin:0;text-align:left;font-variant-numeric:tabular-nums}",
@@ -158,6 +162,7 @@ window.__ModuleLoader__.load({
       ".dsh-cost-meter-dialog__value{min-width:0;color:var(--dsw-alias-label-secondary);text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}",
       ".dsh-cost-meter-dialog__value--off-peak{color:var(--dsw-alias-state-success-primary);font-weight:600}",
       ".dsh-cost-meter-dialog__value--peak{color:var(--dsw-alias-state-warn-primary);font-weight:600}",
+      ".dsh-cost-meter-dialog__value--muted{color:var(--dsw-alias-label-tertiary);font-style:italic}",
       ".dsh-cost-meter-dialog__note{margin-top:8px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:17px}",
       ".dsh-cost-meter-dialog__note>div+div{margin-top:3px}",
       "[data-turn-tail] span:has(> span > button[aria-haspopup='dialog']){display:contents}",
@@ -330,6 +335,102 @@ window.__ModuleLoader__.load({
       return balanceRefresher ? balanceRefresher(force) : Promise.resolve(null);
     }
 
+    let snapshotsState = { status: "idle", byId: {}, error: null };
+    const snapshotListeners = new Set();
+    let snapshotsLoadPromise = null;
+
+    function snapshotsSnapshot() {
+      return snapshotsState;
+    }
+
+    function subscribeSnapshots(listener) {
+      snapshotListeners.add(listener);
+      return () => snapshotListeners.delete(listener);
+    }
+
+    function publishSnapshots(next) {
+      snapshotsState = next;
+      for (const listener of [...snapshotListeners]) listener();
+    }
+
+    function balanceSnapshotFor(messageId) {
+      return Object.prototype.hasOwnProperty.call(snapshotsState.byId, messageId)
+        ? snapshotsState.byId[messageId] : null;
+    }
+
+    function rememberBalanceSnapshot(record) {
+      if (!record || typeof record.messageId !== "string") return;
+      publishSnapshots({
+        ...snapshotsState,
+        status: "ready",
+        byId: { ...snapshotsState.byId, [record.messageId]: record },
+        error: null,
+      });
+    }
+
+    function validSavedSnapshot(record) {
+      return record && typeof record.messageId === "string" && Number.isFinite(record.replyAt)
+        && Number.isFinite(record.capturedAt) && Array.isArray(record.wallets) && Array.isArray(record.bonusWallets);
+    }
+
+    function readStoredSnapshots() {
+      const parsed = JSON.parse(localStorage.getItem(SNAPSHOT_STORAGE_KEY) || "null");
+      if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.snapshots)) return [];
+      return parsed.snapshots.filter(validSavedSnapshot);
+    }
+
+    async function loadBalanceSnapshots(force = false) {
+      if (snapshotsLoadPromise) return await snapshotsLoadPromise;
+      if (!force && snapshotsState.status === "ready") return null;
+      publishSnapshots({ ...snapshotsState, status: "loading", error: null });
+      snapshotsLoadPromise = (async () => {
+        try {
+          const byId = {};
+          for (const record of readStoredSnapshots()) byId[record.messageId] = record;
+          // In-memory records from this page session win over storage if they differ.
+          Object.assign(byId, snapshotsState.byId);
+          publishSnapshots({ status: "ready", byId, error: null });
+          return byId;
+        } catch (error) {
+          console.warn("[deepseek-cost-meter] Could not load balance snapshots.", error && error.message ? error.message : error);
+          publishSnapshots({
+            ...snapshotsState,
+            status: snapshotsState.status === "ready" ? "ready" : "error",
+            error: error && error.message ? error.message : String(error),
+          });
+          return null;
+        } finally {
+          snapshotsLoadPromise = null;
+        }
+      })();
+      return await snapshotsLoadPromise;
+    }
+
+    async function saveBalanceSnapshot(messageId, replyAt, live) {
+      if (!live || live.status !== "ready") throw new Error("balance is unavailable");
+      const existing = balanceSnapshotFor(messageId);
+      if (existing) return existing;
+      const record = {
+        version: 1, messageId, replyAt, capturedAt: live.fetchedAt || Date.now(),
+        wallets: live.wallets || [], bonusWallets: live.bonusWallets || [],
+      };
+      if (!validSavedSnapshot(record) || record.wallets.length === 0) throw new Error("invalid balance snapshot");
+      const stored = readStoredSnapshots();
+      const duplicate = stored.find((item) => item.messageId === messageId);
+      if (duplicate) {
+        rememberBalanceSnapshot(duplicate);
+        return duplicate;
+      }
+      stored.push(record);
+      localStorage.setItem(SNAPSHOT_STORAGE_KEY, JSON.stringify({ version: 1, snapshots: stored }));
+      rememberBalanceSnapshot(record);
+      return record;
+    }
+
+    function isSnapshotCandidate(when, now = Date.now(), epoch = CAPTURE_EPOCH) {
+      return Number.isFinite(when) && when >= epoch - 1000 && when <= now + 5000 && now - when <= CAPTURE_WINDOW_MS;
+    }
+
     function formatWalletBalance(wallet) {
       const symbol = wallet && wallet.currency === "USD" ? "$" : "¥";
       const raw = wallet && wallet.balance;
@@ -441,7 +542,7 @@ window.__ModuleLoader__.load({
     }
 
     function CostDetailsDialog(props) {
-      const { when, result, windowText, panelRef, anchorName } = props;
+      const { when, result, windowText, panelRef, anchorName, savedBalanceText, liveBalanceText } = props;
       const fx = result.fx;
       const estimateRows = [
         dialogRow("Price window", windowText, result.window === "off-peak" ? "dsh-cost-meter-dialog__value--off-peak" : "dsh-cost-meter-dialog__value--peak"),
@@ -449,6 +550,12 @@ window.__ModuleLoader__.load({
       estimateRows.push(dialogRow("Reply time", new Date(when).toLocaleString("en-SG", {
         timeZone: "Asia/Singapore", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: true,
       }) + " SGT"));
+      estimateRows.push(dialogRow("Balance at reply completion",
+        savedBalanceText ? savedBalanceText.replace(/^Balance /, "") : "Not recorded",
+        savedBalanceText ? undefined : "dsh-cost-meter-dialog__value--muted"));
+      estimateRows.push(dialogRow("Current balance",
+        liveBalanceText ? liveBalanceText.replace(/^Balance /, "") : "Unavailable",
+        liveBalanceText ? undefined : "dsh-cost-meter-dialog__value--muted"));
       const notes = [];
       if (result.currency === "CNY") notes.push("Official DeepSeek CNY list price; no currency conversion applied.");
       else if (result.currency === "USD") notes.push("USD and CNY both use their official DeepSeek price lists; no FX conversion between them is applied.");
@@ -461,6 +568,7 @@ window.__ModuleLoader__.load({
         notes.push("FX from bundled fallback snapshot.");
       }
       notes.push("Estimate uses DeepSeek public list prices with the displayed window — not an invoice. USD and CNY are official price lists; other currencies are converted from USD. Holiday calendar covers the 2026–2027 State Council rest dates.");
+      notes.push("Balance at reply completion is a frozen observation from when the footer first appeared. DeepSeek may post charges later in batches, so it is not a verified per-turn debit; Current balance is the live wallet reading.");
       return h("div", {
         ref: panelRef,
         className: "dsh-cost-meter-dialog",
@@ -563,12 +671,42 @@ window.__ModuleLoader__.load({
       const fx = React.useSyncExternalStore(subscribeRates, ratesSnapshot, ratesSnapshot);
       const balance = React.useSyncExternalStore(subscribeBalance, balanceSnapshot, balanceSnapshot);
       const currency = React.useSyncExternalStore(subscribeCurrency, currencySnapshot, currencySnapshot);
+      const snapshots = React.useSyncExternalStore(subscribeSnapshots, snapshotsSnapshot, snapshotsSnapshot);
       const dialogId = React.useId();
       const [dialogOpen, setDialogOpen] = React.useState(false);
+      const [failedCaptureId, setFailedCaptureId] = React.useState(null);
       const rootRef = React.useRef(null);
       const panelRef = React.useRef(null);
       const anchorName = "--dsh-cost-meter-" + dialogId.replace(/[^\w-]/g, "");
+      const messageId = props.messageId;
+      const tailNode = props.useChat((snapshot) => snapshot.nodes.values().find((node) =>
+        node.kind === "turn-tail" && node.data && node.data.closing
+        && node.data.closing.finalNode && node.data.closing.finalNode.messageId === messageId));
+      const data = tailNode ? tailNode.data : null;
+      const usage = data ? data.tokenUsage : null;
+      const when = data && data.closing ? data.closing.time : undefined;
+      const saved = validSavedSnapshot(balanceSnapshotFor(messageId)) ? balanceSnapshotFor(messageId) : null;
+      const needsCapture = Boolean(usage && when && !saved && isSnapshotCandidate(when));
       React.useEffect(() => { void requestBalanceRefresh(); }, []);
+      React.useEffect(() => { void loadBalanceSnapshots(); }, []);
+      React.useEffect(() => {
+        if (!needsCapture) return undefined;
+        let cancelled = false;
+        setFailedCaptureId(null);
+        void (async () => {
+          try {
+            const live = await requestBalanceRefresh(true);
+            if (!live || live.status !== "ready") throw new Error("balance is unavailable");
+            await saveBalanceSnapshot(messageId, when, live);
+          } catch (error) {
+            if (!cancelled) {
+              setFailedCaptureId(messageId);
+              console.warn("[deepseek-cost-meter] Could not capture the balance for this reply.", error && error.message ? error.message : error);
+            }
+          }
+        })();
+        return () => { cancelled = true; };
+      }, [messageId, when, needsCapture]);
       React.useEffect(() => {
         if (!dialogOpen) return undefined;
         const onKeyDown = (event) => {
@@ -588,35 +726,47 @@ window.__ModuleLoader__.load({
           document.removeEventListener("pointerdown", onPointerDown, true);
         };
       }, [dialogOpen]);
-      const messageId = props.messageId;
-      const tailNode = props.useChat((snapshot) => snapshot.nodes.values().find((node) =>
-        node.kind === "turn-tail" && node.data && node.data.closing
-        && node.data.closing.finalNode && node.data.closing.finalNode.messageId === messageId));
       if (!tailNode) return null;
-      const data = tailNode.data;
-      const usage = data.tokenUsage;
       if (!usage) return null;
-      const when = data.closing.time;
       const result = estimate(usage, when, fx, currency);
       if (result === null) return null;
       const t = props.t;
       const windowText = t(result.peak ? "peak" : "offPeak");
       const clock = formatClock12(when);
       const estimateText = result.currency === "CNY" ? result.display : result.cnyDisplay + " ≈ " + result.display;
-      const balanceText = balance.status === "ready" || balance.status === "stale"
+      const savedBalanceText = saved ? balanceLabel(saved.wallets, saved.bonusWallets) : null;
+      const liveBalanceText = balance.status === "ready" || balance.status === "stale"
         ? balanceLabel(balance.wallets, balance.bonusWallets) : null;
+      let footerBalanceText;
+      let balanceKind;
+      if (saved) {
+        footerBalanceText = savedBalanceText || "Balance unavailable";
+        balanceKind = savedBalanceText ? "snapshot" : "error";
+      } else if (needsCapture && failedCaptureId !== messageId) {
+        footerBalanceText = "Balance snapshot…";
+        balanceKind = "pending";
+      } else if (snapshots.status === "idle" || snapshots.status === "loading") {
+        footerBalanceText = "Balance loading…";
+        balanceKind = "loading";
+      } else if (snapshots.status === "error") {
+        footerBalanceText = "Balance unavailable";
+        balanceKind = "error";
+      } else {
+        footerBalanceText = "Balance not recorded";
+        balanceKind = "unrecorded";
+      }
       const children = [
         h("span", { className: "dsh-cost-meter__when" },
           h("span", { className: "dsh-cost-meter__time" }, clock),
           h("span", { className: "dsh-cost-meter__window" }, windowText)),
       ];
-      if (balanceText) {
+      if (footerBalanceText) {
         children.push(
           h("span", { className: "dsh-cost-meter__sep", "aria-hidden": true }, "·"),
           h("span", {
-            className: "dsh-cost-meter__balance",
-            "data-balance-status": balance.status,
-          }, balanceText));
+            className: "dsh-cost-meter__balance" + (balanceKind === "snapshot" ? "" : " dsh-cost-meter__balance--unrecorded"),
+            "data-balance-status": balanceKind,
+          }, footerBalanceText));
       }
       children.push(
         h("span", { className: "dsh-cost-meter__sep", "aria-hidden": true }, "·"),
@@ -629,7 +779,7 @@ window.__ModuleLoader__.load({
         "aria-haspopup": "dialog",
         "aria-expanded": dialogOpen,
         "aria-label": clock + ", " + windowText
-          + (balanceText ? ", " + balanceText : "") + ", estimated " + estimateText
+          + (footerBalanceText ? ", " + footerBalanceText : "") + ", estimated " + estimateText
           + ". Open cost details.",
         onClick: () => {
           if (!dialogOpen) void requestBalanceRefresh();
@@ -646,6 +796,8 @@ window.__ModuleLoader__.load({
       trigger,
       dialogOpen ? createPortal(h(CostDetailsDialog, {
         when, result, windowText, panelRef, anchorName,
+        savedBalanceText: savedBalanceText || null,
+        liveBalanceText: liveBalanceText || null,
       }), document.body) : null);
     }
 
@@ -656,6 +808,7 @@ window.__ModuleLoader__.load({
         localStorage.removeItem("dsh-deepseek-cost-meter.fx.v1");
       } catch (error) { /* storage optional */ }
       ctx.effect(() => ctx.locale.register(NS, DICT), "deepseek-cost-meter: locale");
+      ctx.effect(() => { void loadBalanceSnapshots(); }, "deepseek-cost-meter: load saved balance snapshots");
       ctx.effect(() => {
         publishRates(readStoredRates() || DEFAULT_RATES);
         void refreshRates();
@@ -678,16 +831,19 @@ window.__ModuleLoader__.load({
             if (!result || !result.ok) throw new Error("balance request failed");
             const value = result.value;
             if (!value || value.status !== "ready") throw new Error("balance unavailable");
-            publishBalance({
+            const next = {
               status: "ready", wallets: value.value || [], bonusWallets: value.bonusWallets || [],
               fetchedAt: Date.now(), error: null,
-            });
+            };
+            publishBalance(next);
+            return next;
           } catch (error) {
             publishBalance({
               ...balanceState,
               status: balanceState.wallets.length > 0 ? "stale" : "error",
               error: error && error.message ? error.message : String(error),
             });
+            return null;
           }
         };
         balanceInFlight = read().finally(() => { balanceInFlight = null; });
@@ -726,6 +882,8 @@ window.__ModuleLoader__.load({
         CURRENCIES, CURRENCY_BY_CODE, currencySnapshot, subscribeCurrency, setCurrency,
         CurrencyPicker,
         balanceSnapshot, subscribeBalance, publishBalance, balanceLabel, formatWalletBalance,
+        snapshotsSnapshot, subscribeSnapshots, publishSnapshots, balanceSnapshotFor, rememberBalanceSnapshot,
+        loadBalanceSnapshots, saveBalanceSnapshot, isSnapshotCandidate,
         CN_PUBLIC_HOLIDAYS,
         windowReason, CostDetailsDialog,
       },

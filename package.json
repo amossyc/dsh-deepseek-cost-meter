@@ -1,8 +1,8 @@
 {
   "name": "@local/dsh-deepseek-cost-meter",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "private": true,
-  "description": "DSH reply-footer meter with an always-visible CNY estimate, USD-default display in 30 currencies, peak/off-peak pricing, 12-hour time and account balance.",
+  "description": "DSH reply-footer meter with an always-visible CNY estimate, USD-default display in 30 currencies, peak/off-peak pricing, 12-hour time and durable per-reply balance snapshots.",
   "license": "MIT",
   "repository": {
     "type": "git",
